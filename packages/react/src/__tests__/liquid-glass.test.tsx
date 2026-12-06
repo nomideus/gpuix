@@ -320,6 +320,7 @@ describe("Liquid Glass (@gpuix/react)", () => {
       expect(darkGlass.props.material).toBe("tinted")
       expect(darkGlass.props.surfaceColor).toBe(GLASS_SURFACES.dark.surfaceColor)
       expect(darkGlass.props.tintColor).toBe(GLASS_SURFACES.dark.tintColor)
+      expect(darkGlass.props.tintAlpha).toBe(0.24)
       expect(darkGlass.props.borderColor).toBe(GLASS_SURFACES.dark.borderColor)
 
       h.render(
@@ -332,6 +333,26 @@ describe("Liquid Glass (@gpuix/react)", () => {
       const lightGlass = h.findByType("glass")[0]!
       expect(lightGlass.props.surfaceColor).toBe(GLASS_SURFACES.light.surfaceColor)
       expect(lightGlass.props.tintColor).toBe(GLASS_SURFACES.light.tintColor)
+      expect(lightGlass.props.tintAlpha).toBe(0.24)
+
+      // Default clear variant and material="tinted" override preserve translucent tintAlpha.
+      h.render(
+        <GlassProvider appearance="light">
+          <div>
+            <GlassLayer blur={10} frost={0.1}>
+              <text>Clear Glass</text>
+            </GlassLayer>
+            <GlassLayer material="tinted" blur={12}>
+              <text>Tinted Override</text>
+            </GlassLayer>
+          </div>
+        </GlassProvider>
+      )
+      const layers = h.findByType("glass")
+      expect(layers[0]!.props.material).toBe("clear")
+      expect(layers[0]!.props.tintAlpha).toBe(0.06)
+      expect(layers[1]!.props.material).toBe("tinted")
+      expect(layers[1]!.props.tintAlpha).toBe(0.24)
     } finally {
       h.unmount()
     }
@@ -395,6 +416,8 @@ describe("Liquid Glass (@gpuix/react)", () => {
       expect(glassNodes.length).toBe(2)
       const card = glassNodes[0]!
       expect(card.props.bendMode).toBe("radial")
+      expect(card.props.bevel).toBe(24)
+      expect(card.props.tintAlpha).toBe(0.12)
       expect(card.props.blur).toBe(22)
       expect(card.props.shadowOpacity).toBe(0.24)
       expect(h.getAllText()).toEqual([

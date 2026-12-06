@@ -39,6 +39,7 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
       style,
       surfaceColor,
       tintColor,
+      tintAlpha,
       borderColor,
       outlineColor,
       children,
@@ -51,6 +52,10 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
     const resolvedMaterial = material ?? preset.material ?? "clear"
     const defaultTint =
       resolvedMaterial === "tinted" ? surface.tintColor : surface.clearTintColor
+    const defaultTintAlpha =
+      variant === "clear" && resolvedMaterial === "tinted"
+        ? (GLASS_OPTICS_PRESETS.tinted.tintAlpha ?? 0.24)
+        : (preset.tintAlpha ?? (resolvedMaterial === "tinted" ? 0.24 : 0.06))
 
     const mergedStyle: StyleDesc = {
       borderRadius: radius,
@@ -63,6 +68,7 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
       bendMode: bendMode ?? preset.bendMode ?? "edge",
       surfaceColor: surfaceColor ?? optics?.surfaceColor ?? surface.surfaceColor,
       tintColor: tintColor ?? optics?.tintColor ?? defaultTint,
+      tintAlpha: tintAlpha ?? optics?.tintAlpha ?? defaultTintAlpha,
       borderColor: borderColor ?? optics?.borderColor ?? surface.borderColor,
       outlineColor: outlineColor ?? optics?.outlineColor ?? surface.outlineColor,
       optics,

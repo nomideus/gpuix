@@ -28,15 +28,26 @@ import {
 } from "@gpuix/react"
 import type { GlassAppearance, GlassMaterial } from "@gpuix/react"
 
-const STRIPES = [
+const LIGHT_STRIPES = [
+  "#38bdf8",
+  "#818cf8",
+  "#fb7185",
+  "#fbbf24",
+  "#34d399",
+  "#22d3ee",
+  "#f8fafc",
+  "#c084fc",
+]
+
+const DARK_STRIPES = [
   "#0f172a",
   "#1d4ed8",
-  "#e11d48",
-  "#f59e0b",
-  "#10b981",
-  "#0284c7",
-  "#f8fafc",
-  "#8b5cf6",
+  "#be123c",
+  "#b45309",
+  "#047857",
+  "#0369a1",
+  "#1e293b",
+  "#6d28d9",
 ]
 
 function App() {
@@ -49,6 +60,7 @@ function App() {
   const [count, setCount] = useState(0)
 
   const dark = appearance === "dark"
+  const stripes = dark ? DARK_STRIPES : LIGHT_STRIPES
 
   return (
     <GlassProvider appearance={appearance}>
@@ -75,7 +87,7 @@ function App() {
             flexDirection: "row",
           }}
         >
-          {STRIPES.map((color) => (
+          {stripes.map((color) => (
             <div
               key={color}
               style={{
@@ -121,8 +133,8 @@ function App() {
           >
             <GlassLayer
               material={material}
-              blur={10}
-              frost={0.1}
+              blur={8}
+              frost={0.08}
               style={{
                 display: "flex",
                 flexDirection: "row",
@@ -311,8 +323,9 @@ function App() {
                 <GlassLayer
                   material={material}
                   bendMode="edge"
+                  bevel={24}
                   blur={blur}
-                  frost={blur > 0 ? Math.min(0.45, blur / 80) : 0}
+                  frost={blur > 0 ? Math.min(0.22, blur / 140) : 0}
                   refract={refract}
                   dispersion={dispersion / 100}
                   interactive
