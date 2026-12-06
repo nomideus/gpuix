@@ -3916,6 +3916,8 @@ pub struct GpuixView {
     /// What `onLayout` and `onScrollChange` last reported, for the elements that
     /// have the listener. Shared with the paint closures that compare against it.
     paint_reports: SharedPaintReports,
+    /// Per-frame liquid glass cohesion registry shared across `<glass>` instances.
+    glass_registry: crate::custom_elements::glass::SharedGlassRegistry,
 }
 
 #[derive(Default)]
@@ -4217,6 +4219,7 @@ impl GpuixView {
             clock: crate::automation::AutomationClock::new(),
             highlights: HashMap::new(),
             paint_reports: SharedPaintReports::default(),
+            glass_registry: Default::default(),
         }
     }
 
@@ -4453,6 +4456,7 @@ impl GpuixView {
             inherited,
             highlights: &mut self.highlights,
             paint_reports: &self.paint_reports,
+            glass_registry: &self.glass_registry,
             highlight_events: &mut highlight_events,
             keyboard_focus,
         };
@@ -4579,6 +4583,7 @@ pub(crate) struct BuildCtx<'a> {
     /// Persistent `highlight` caches, keyed by the declaring element.
     highlights: &'a mut HashMap<u64, HighlightCacheEntry>,
     paint_reports: &'a SharedPaintReports,
+    pub glass_registry: &'a crate::custom_elements::glass::SharedGlassRegistry,
     /// `onHighlight` payloads queued during the build.
     ///
     /// Never emitted inline: a handler that calls `setState` repaints, which
@@ -5396,6 +5401,7 @@ impl gpui::Render for GpuixView {
                     inherited: Inherited::root(&theme),
                     highlights: &mut self.highlights,
                     paint_reports: &self.paint_reports,
+                    glass_registry: &self.glass_registry,
                     highlight_events: &mut highlight_events,
                     keyboard_focus,
                 };
@@ -5447,6 +5453,9 @@ impl gpui::Render for GpuixView {
                     },
                 ))
                 .child(crate::automation::bounds_frame_reset())
+                .child(crate::custom_elements::glass::glass_frame_reset(
+                    self.glass_registry.clone(),
+                ))
                 .child(result)
                 .children(
                     self.painted_frame
@@ -5580,6 +5589,8 @@ pub(crate) fn build_element(
                 selection_wash: inherited.selection_wash,
                 highlight_set: inherited.highlight.clone(),
                 props: element.custom_props(),
+                glass_registry: ctx.glass_registry.clone(),
+                paint_reporter: paint_reporter(id, element.events(), ctx),
             };
             ctx.custom_registry
                 .render(custom_type, element.custom_props(), render_ctx, window, cx)

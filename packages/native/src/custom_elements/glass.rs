@@ -1,0 +1,1612 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    Bounds, Corners, DispatchPhase, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScaledPixels, Window,
+};
+
+use super::{CustomElement, CustomElementFactory, CustomRenderContext};
+use crate::renderer::{
+    apply_focus_visible, apply_interactive_styles, emit_event_full, emit_file_drop, emit_key_event,
+    mouse_button_to_u32, point_to_xy, EventCallback, GpuixView,
+};
+
+const DESIGN_HEIGHT: f32 = 120.0;
+const STUDIO_LIGHT_DIR: [f32; 2] = [0.707_106_77, -0.707_106_77];
+
+// ── Physics primitives (ported from bilalgursen/liquid-glass) ────────
+
+/// Critically/under-damped spring parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spring {
+    pub stiffness: f32,
+    pub damping: f32,
+}
+
+/// Scalar spring integrator state.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SpringState {
+    pub value: f32,
+    pub velocity: f32,
+}
+
+impl SpringState {
+    pub const fn new(value: f32) -> Self {
+        Self {
+            value,
+            velocity: 0.0,
+        }
+    }
+}
+
+pub const HOVER_X: Spring = Spring {
+    stiffness: 600.0,
+    damping: 28.0,
+};
+pub const HOVER_Y: Spring = Spring {
+    stiffness: 320.0,
+    damping: 20.0,
+};
+pub const PRESS: Spring = Spring {
+    stiffness: 520.0,
+    damping: 28.0,
+};
+pub const PULL_RETURN: Spring = Spring {
+    stiffness: 560.0,
+    damping: 28.0,
+};
+
+/// Advance a scalar spring toward `target` over `dt` seconds.
+/// Returns `true` while the spring is still in motion.
+pub fn step_spring(state: &mut SpringState, target: f32, spring: Spring, dt: f32) -> bool {
+    let dt = dt.clamp(0.0, 0.05);
+    if dt <= 0.0 {
+        return (state.value - target).abs() > 1e-4 || state.velocity.abs() > 1e-4;
+    }
+
+    let steps = ((dt / (1.0 / 120.0)).ceil() as u32).max(1);
+    let sub_dt = dt / steps as f32;
+    for _ in 0..steps {
+        let accel = (target - state.value) * spring.stiffness - state.velocity * spring.damping;
+        state.velocity += accel * sub_dt;
+        state.value += state.velocity * sub_dt;
+    }
+
+    if (state.value - target).abs() <= 1e-4 && state.velocity.abs() <= 1e-4 {
+        state.value = target;
+        state.velocity = 0.0;
+        false
+    } else {
+        true
+    }
+}
+
+/// Asymptotic rubber-band drag curve with `limit` upper bound.
+pub fn rubber_band(offset: f32, limit: f32) -> f32 {
+    if limit <= 0.0 || !offset.is_finite() {
+        return 0.0;
+    }
+    let abs = offset.abs();
+    ((abs * limit) / (abs + limit)) * offset.signum()
+}
+
+/// Neighbor cohesion bridge softness in CSS px based on edge-to-edge gap.
+pub fn cohesion_softness(gap_px: f32, reach_px: f32, max_softness: f32) -> f32 {
+    if reach_px <= 0.0 || max_softness <= 0.0 || gap_px >= reach_px {
+        return 0.0;
+    }
+    let t = (1.0 - (gap_px.max(0.0) / reach_px)).clamp(0.0, 1.0);
+    t * t * max_softness
+}
+
+/// Subtle horizontal/vertical swell scales when a glass lens is pressed.
+pub fn pressed_lens(press: f32, swell: f32) -> (f32, f32) {
+    let p = press.clamp(0.0, 1.5);
+    (1.0 + p * swell, 1.0 + p * swell * 0.85)
+}
+
+// ── Per-frame neighbor cohesion registry ─────────────────────────────
+
+#[derive(Clone, Debug)]
+pub struct GlassPaintedEntry {
+    pub id: u64,
+    pub group: String,
+    pub body_bounds_css: Bounds<Pixels>,
+    pub corner_radius_css: f32,
+    pub field_radius_css: f32,
+    pub bevel: f32,
+}
+
+#[derive(Default)]
+pub struct GlassRegistryState {
+    pub prev_frame: Vec<GlassPaintedEntry>,
+    pub curr_frame: Vec<GlassPaintedEntry>,
+}
+
+pub type SharedGlassRegistry = Rc<RefCell<GlassRegistryState>>;
+
+/// Zero-size marker painted at the start of every frame so `<glass>` elements
+/// can consult all sibling bounds recorded in the previous frame (and earlier
+/// siblings in the current frame) without accumulating dead entries.
+pub fn glass_frame_reset(registry: SharedGlassRegistry) -> gpui::AnyElement {
+    GlassFrameResetElement { registry }.into_any_element()
+}
+
+struct GlassFrameResetElement {
+    registry: SharedGlassRegistry,
+}
+
+impl IntoElement for GlassFrameResetElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for GlassFrameResetElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = gpui::Style {
+            position: gpui::Position::Absolute,
+            size: gpui::size(gpui::px(0.0).into(), gpui::px(0.0).into()),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut gpui::App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut Window,
+        _cx: &mut gpui::App,
+    ) {
+        let mut state = self.registry.borrow_mut();
+        let next_prev = std::mem::take(&mut state.curr_frame);
+        state.prev_frame = next_prev;
+    }
+}
+
+fn edge_gap_px(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
+    let ax0 = f32::from(a.origin.x);
+    let ay0 = f32::from(a.origin.y);
+    let ax1 = ax0 + f32::from(a.size.width);
+    let ay1 = ay0 + f32::from(a.size.height);
+
+    let bx0 = f32::from(b.origin.x);
+    let by0 = f32::from(b.origin.y);
+    let bx1 = bx0 + f32::from(b.size.width);
+    let by1 = by0 + f32::from(b.size.height);
+
+    let dx = (bx0 - ax1).max(ax0 - bx1).max(0.0);
+    let dy = (by0 - ay1).max(ay0 - by1).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn select_cohesion_neighbors(
+    id: u64,
+    group: &str,
+    self_bounds_css: Bounds<Pixels>,
+    cohesion: f32,
+    unit_css: f32,
+    registry: &SharedGlassRegistry,
+) -> (u32, [[f32; 4]; 4], [[f32; 4]; 4], f32) {
+    let mut near_box = [[0.0; 4]; 4];
+    let mut near_shape = [[0.0; 4]; 4];
+    if cohesion <= 0.0 || group.is_empty() {
+        return (0, near_box, near_shape, 0.0);
+    }
+
+    let reach_px = (cohesion * 2.5).max(32.0);
+    let state = registry.borrow();
+
+    // Prefer current-frame entries when available so first-frame order still
+    // sees earlier siblings, and fall back to previous frame otherwise.
+    let mut candidates: Vec<(&GlassPaintedEntry, f32)> = Vec::new();
+    let mut seen_ids = Vec::new();
+    for entry in state.curr_frame.iter().chain(state.prev_frame.iter()) {
+        if entry.id == id || entry.group != group || seen_ids.contains(&entry.id) {
+            continue;
+        }
+        seen_ids.push(entry.id);
+        let gap = edge_gap_px(self_bounds_css, entry.body_bounds_css);
+        if gap < reach_px {
+            candidates.push((entry, gap));
+        }
+    }
+
+    candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+    candidates.truncate(4);
+
+    let self_cx = f32::from(self_bounds_css.origin.x) + f32::from(self_bounds_css.size.width) * 0.5;
+    let self_cy =
+        f32::from(self_bounds_css.origin.y) + f32::from(self_bounds_css.size.height) * 0.5;
+    let mut max_bridge_px = 0.0f32;
+
+    for (index, (other, gap)) in candidates.iter().enumerate() {
+        let softness_px = cohesion_softness(*gap, reach_px, cohesion);
+        max_bridge_px = max_bridge_px.max(softness_px);
+        let other_cx = f32::from(other.body_bounds_css.origin.x)
+            + f32::from(other.body_bounds_css.size.width) * 0.5;
+        let other_cy = f32::from(other.body_bounds_css.origin.y)
+            + f32::from(other.body_bounds_css.size.height) * 0.5;
+        let other_hx = (f32::from(other.body_bounds_css.size.width) * 0.5).max(0.5);
+        let other_hy = (f32::from(other.body_bounds_css.size.height) * 0.5).max(0.5);
+
+        near_box[index] = [
+            (other_cx - self_cx) / unit_css,
+            (other_cy - self_cy) / unit_css,
+            other_hx / unit_css,
+            other_hy / unit_css,
+        ];
+        near_shape[index] = [
+            other.corner_radius_css / unit_css,
+            other.field_radius_css / unit_css,
+            softness_px / unit_css,
+            other.bevel,
+        ];
+    }
+
+    (candidates.len() as u32, near_box, near_shape, max_bridge_px)
+}
+
+// ── Props & Optical Configuration ────────────────────────────────────
+
+const SUPPORTED_PROPS: &[&str] = &[
+    "material",
+    "bendMode",
+    "optics",
+    "frost",
+    "blur",
+    "blurMix",
+    "refract",
+    "magnify",
+    "dispersion",
+    "band",
+    "bevel",
+    "blurCenter",
+    "blurEdge",
+    "bendCurve",
+    "edgeBand",
+    "edgeClear",
+    "radial",
+    "bezelDepth",
+    "bezelBend",
+    "bezelZoom",
+    "bezelShine",
+    "strength",
+    "saturation",
+    "rim",
+    "rimWidth",
+    "fresnel",
+    "innerShading",
+    "topReflection",
+    "caustic",
+    "mirror",
+    "tintColor",
+    "tintAlpha",
+    "surfaceColor",
+    "borderColor",
+    "borderWidth",
+    "outlineColor",
+    "outlineWidth",
+    "shadowOpacity",
+    "shadowSoftness",
+    "shadowOffset",
+    "shadowFlush",
+    "interactive",
+    "pressScale",
+    "pressGlow",
+    "cursorLight",
+    "pull",
+    "cohesion",
+    "cohesionGroup",
+    "pressed",
+    "hovered",
+    "disabled",
+    "tabIndex",
+    "role",
+    "aria-label",
+    "aria-labelledby",
+    "aria-describedby",
+    "aria-checked",
+    "aria-selected",
+    "aria-pressed",
+    "aria-expanded",
+    "aria-disabled",
+    "aria-hidden",
+    "aria-modal",
+    "aria-valuemin",
+    "aria-valuemax",
+    "aria-valuenow",
+    "aria-valuetext",
+];
+
+const SUPPORTED_EVENTS: &[&str] = &[
+    "click",
+    "auxClick",
+    "mouseDown",
+    "mouseUp",
+    "mouseMove",
+    "mouseEnter",
+    "mouseLeave",
+    "mouseDownOutside",
+    "keyDown",
+    "keyUp",
+    "focus",
+    "blur",
+    "layout",
+    "fileDrop",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassMaterial {
+    Clear,
+    Tinted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassBendMode {
+    Edge,
+    Radial,
+    Bezel,
+}
+
+impl GlassBendMode {
+    fn as_u32(self) -> u32 {
+        match self {
+            Self::Edge => gpui::LiquidGlass::BEND_EDGE,
+            Self::Radial => gpui::LiquidGlass::BEND_RADIAL,
+            Self::Bezel => gpui::LiquidGlass::BEND_BEZEL,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GlassConfig {
+    pub material: GlassMaterial,
+    pub bend_mode: GlassBendMode,
+    pub frost: Option<f32>,
+    pub blur: Option<f32>,
+    pub blur_mix: f32,
+    pub refract: Option<f32>,
+    pub magnify: f32,
+    pub dispersion: f32,
+    pub band: Option<f32>,
+    pub bevel: f32,
+    pub blur_center: f32,
+    pub blur_edge: f32,
+    pub bend_curve: f32,
+    pub edge_band: f32,
+    pub edge_clear: f32,
+    pub radial: f32,
+    pub bezel_depth: f32,
+    pub bezel_bend: f32,
+    pub bezel_zoom: f32,
+    pub bezel_shine: f32,
+    pub strength: f32,
+    pub saturation: f32,
+    pub rim: f32,
+    pub rim_width: f32,
+    pub fresnel: f32,
+    pub inner_shading: f32,
+    pub top_reflection: f32,
+    pub caustic: f32,
+    pub mirror: f32,
+    pub tint_color: Option<[f32; 4]>,
+    pub tint_alpha: Option<f32>,
+    pub surface_color: [f32; 4],
+    pub border_color: Option<[f32; 4]>,
+    pub border_width: Option<f32>,
+    pub outline_color: Option<[f32; 4]>,
+    pub outline_width: Option<f32>,
+    pub shadow_opacity: Option<f32>,
+    pub shadow_softness: f32,
+    pub shadow_offset: f32,
+    pub shadow_flush: bool,
+    pub interactive: bool,
+    pub press_scale: f32,
+    pub press_glow: f32,
+    pub cursor_light: bool,
+    pub pull: f32,
+    pub cohesion: f32,
+    pub cohesion_group: Option<String>,
+    pub pressed: Option<bool>,
+    pub hovered: Option<bool>,
+    pub disabled: bool,
+}
+
+impl Default for GlassConfig {
+    fn default() -> Self {
+        Self {
+            material: GlassMaterial::Clear,
+            bend_mode: GlassBendMode::Edge,
+            frost: None,
+            blur: None,
+            blur_mix: 1.0,
+            refract: None,
+            magnify: 0.0,
+            dispersion: 0.12,
+            band: None,
+            bevel: 62.0,
+            blur_center: 0.35,
+            blur_edge: 2.2,
+            bend_curve: 1.6,
+            edge_band: 0.35,
+            edge_clear: 0.65,
+            radial: 0.03,
+            bezel_depth: 12.0,
+            bezel_bend: 10.0,
+            bezel_zoom: 1.05,
+            bezel_shine: 0.0,
+            strength: 1.0,
+            saturation: 1.0,
+            rim: 1.0,
+            rim_width: 1.0,
+            fresnel: 1.0,
+            inner_shading: 1.0,
+            top_reflection: 1.0,
+            caustic: 1.0,
+            mirror: 1.0,
+            tint_color: None,
+            tint_alpha: None,
+            surface_color: [0.96, 0.97, 0.99, 1.0],
+            border_color: None,
+            border_width: None,
+            outline_color: None,
+            outline_width: None,
+            shadow_opacity: None,
+            shadow_softness: 34.0,
+            shadow_offset: 22.0,
+            shadow_flush: false,
+            interactive: false,
+            press_scale: 0.055,
+            press_glow: 0.28,
+            cursor_light: true,
+            pull: 6.0,
+            cohesion: 0.0,
+            cohesion_group: None,
+            pressed: None,
+            hovered: None,
+            disabled: false,
+        }
+    }
+}
+
+impl GlassConfig {
+    fn from_raw_props(raw: &HashMap<String, serde_json::Value>) -> Self {
+        let mut config = Self::default();
+        if let Some(serde_json::Value::Object(optics)) = raw.get("optics") {
+            for (k, v) in optics {
+                config.apply_key(k, v);
+            }
+        }
+        for (k, v) in raw {
+            if k != "optics" {
+                config.apply_key(k, v);
+            }
+        }
+        config
+    }
+
+    fn apply_key(&mut self, key: &str, value: &serde_json::Value) {
+        let defaults = Self::default();
+        match key {
+            "material" => {
+                self.material = match value.as_str() {
+                    Some("tinted") => GlassMaterial::Tinted,
+                    _ => GlassMaterial::Clear,
+                };
+            }
+            "bendMode" => {
+                self.bend_mode = match value.as_str() {
+                    Some("radial") => GlassBendMode::Radial,
+                    Some("bezel") => GlassBendMode::Bezel,
+                    _ => GlassBendMode::Edge,
+                };
+            }
+            "frost" => self.frost = opt_f32(value),
+            "blur" => self.blur = opt_f32(value),
+            "blurMix" => self.blur_mix = val_f32(value, defaults.blur_mix),
+            "refract" => self.refract = opt_f32(value),
+            "magnify" => self.magnify = val_f32(value, defaults.magnify),
+            "dispersion" => self.dispersion = val_f32(value, defaults.dispersion),
+            "band" => self.band = opt_f32(value),
+            "bevel" => self.bevel = val_f32(value, defaults.bevel),
+            "blurCenter" => self.blur_center = val_f32(value, defaults.blur_center),
+            "blurEdge" => self.blur_edge = val_f32(value, defaults.blur_edge),
+            "bendCurve" => self.bend_curve = val_f32(value, defaults.bend_curve),
+            "edgeBand" => self.edge_band = val_f32(value, defaults.edge_band),
+            "edgeClear" => self.edge_clear = val_f32(value, defaults.edge_clear),
+            "radial" => self.radial = val_f32(value, defaults.radial),
+            "bezelDepth" => self.bezel_depth = val_f32(value, defaults.bezel_depth),
+            "bezelBend" => self.bezel_bend = val_f32(value, defaults.bezel_bend),
+            "bezelZoom" => self.bezel_zoom = val_f32(value, defaults.bezel_zoom),
+            "bezelShine" => self.bezel_shine = val_f32(value, defaults.bezel_shine),
+            "strength" => self.strength = val_f32(value, defaults.strength),
+            "saturation" => self.saturation = val_f32(value, defaults.saturation),
+            "rim" => self.rim = val_f32(value, defaults.rim),
+            "rimWidth" => self.rim_width = val_f32(value, defaults.rim_width),
+            "fresnel" => self.fresnel = val_f32(value, defaults.fresnel),
+            "innerShading" => self.inner_shading = val_f32(value, defaults.inner_shading),
+            "topReflection" => self.top_reflection = val_f32(value, defaults.top_reflection),
+            "caustic" => self.caustic = val_f32(value, defaults.caustic),
+            "mirror" => self.mirror = val_f32(value, defaults.mirror),
+            "tintColor" => self.tint_color = opt_rgba(value),
+            "tintAlpha" => self.tint_alpha = opt_f32(value),
+            "surfaceColor" => {
+                if let Some(rgba) = opt_rgba(value) {
+                    self.surface_color = rgba;
+                }
+            }
+            "borderColor" => self.border_color = opt_rgba(value),
+            "borderWidth" => self.border_width = opt_f32(value),
+            "outlineColor" => self.outline_color = opt_rgba(value),
+            "outlineWidth" => self.outline_width = opt_f32(value),
+            "shadowOpacity" => self.shadow_opacity = opt_f32(value),
+            "shadowSoftness" => self.shadow_softness = val_f32(value, defaults.shadow_softness),
+            "shadowOffset" => self.shadow_offset = val_f32(value, defaults.shadow_offset),
+            "shadowFlush" => self.shadow_flush = value.as_bool().unwrap_or(defaults.shadow_flush),
+            "interactive" => self.interactive = value.as_bool().unwrap_or(defaults.interactive),
+            "pressScale" => self.press_scale = val_f32(value, defaults.press_scale),
+            "pressGlow" => self.press_glow = val_f32(value, defaults.press_glow),
+            "cursorLight" => self.cursor_light = value.as_bool().unwrap_or(defaults.cursor_light),
+            "pull" => self.pull = val_f32(value, defaults.pull),
+            "cohesion" => self.cohesion = val_f32(value, defaults.cohesion),
+            "cohesionGroup" => {
+                self.cohesion_group = value
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+            }
+            "pressed" => self.pressed = value.as_bool(),
+            "hovered" => self.hovered = value.as_bool(),
+            "disabled" => self.disabled = value.as_bool().unwrap_or(defaults.disabled),
+            _ => {}
+        }
+    }
+
+    fn effective_cohesion_group(&self) -> Option<&str> {
+        if self.cohesion <= 0.0 {
+            return None;
+        }
+        Some(self.cohesion_group.as_deref().unwrap_or("default"))
+    }
+}
+
+fn opt_f32(value: &serde_json::Value) -> Option<f32> {
+    value.as_f64().filter(|v| v.is_finite()).map(|v| v as f32)
+}
+
+fn val_f32(value: &serde_json::Value, fallback: f32) -> f32 {
+    opt_f32(value).unwrap_or(fallback)
+}
+
+fn opt_rgba(value: &serde_json::Value) -> Option<[f32; 4]> {
+    value
+        .as_str()
+        .and_then(crate::color::parse_color_rgba)
+        .map(|c| [c.r, c.g, c.b, c.a])
+}
+
+// ── Per-element interaction & spring state ───────────────────────────
+
+#[derive(Default)]
+struct GlassAnimState {
+    hovered: bool,
+    pressed_pointer: bool,
+    drag_origin: Option<Point<Pixels>>,
+    cursor_pos: Option<Point<Pixels>>,
+    last_bounds_css: Option<Bounds<Pixels>>,
+    press_spring: SpringState,
+    hover_x_spring: SpringState,
+    hover_y_spring: SpringState,
+    pull_x_spring: SpringState,
+    pull_y_spring: SpringState,
+    last_tick: Option<web_time::Instant>,
+}
+
+impl GlassAnimState {
+    fn step(&mut self, config: &GlassConfig, now: web_time::Instant) -> bool {
+        let dt = match self.last_tick.replace(now) {
+            Some(prev) => now.saturating_duration_since(prev).as_secs_f32(),
+            None => 0.0,
+        };
+
+        let active_hover = if config.disabled {
+            false
+        } else {
+            config.hovered.unwrap_or(self.hovered)
+        };
+        let active_press = if config.disabled {
+            false
+        } else {
+            config.pressed.unwrap_or(self.pressed_pointer)
+        };
+
+        let target_press = if active_press { 1.0 } else { 0.0 };
+        let (target_hx, target_hy) = if active_hover && !active_press {
+            (0.015, 0.012)
+        } else {
+            (0.0, 0.0)
+        };
+
+        let (target_px, target_py) = if config.interactive
+            && !config.disabled
+            && self.pressed_pointer
+            && config.pull > 0.0
+        {
+            if let (Some(origin), Some(cursor)) = (self.drag_origin, self.cursor_pos) {
+                (
+                    rubber_band(f32::from(cursor.x) - f32::from(origin.x), config.pull),
+                    rubber_band(f32::from(cursor.y) - f32::from(origin.y), config.pull),
+                )
+            } else {
+                (0.0, 0.0)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+
+        let mut moving = false;
+        moving |= step_spring(&mut self.press_spring, target_press, PRESS, dt);
+        moving |= step_spring(&mut self.hover_x_spring, target_hx, HOVER_X, dt);
+        moving |= step_spring(&mut self.hover_y_spring, target_hy, HOVER_Y, dt);
+        moving |= step_spring(&mut self.pull_x_spring, target_px, PULL_RETURN, dt);
+        moving |= step_spring(&mut self.pull_y_spring, target_py, PULL_RETURN, dt);
+        moving
+    }
+}
+
+fn resolved_corner_radii_css(
+    style: Option<&crate::style::StyleDesc>,
+    body_w_css: f32,
+    body_h_css: f32,
+) -> Corners<f32> {
+    let max_r = (body_w_css.min(body_h_css) * 0.5 - 0.5).max(0.0);
+    let base = style
+        .and_then(|s| s.border_radius)
+        .map(|r| r as f32)
+        .unwrap_or(16.0);
+    let clamp_r = |opt: Option<f64>| opt.map(|v| v as f32).unwrap_or(base).clamp(0.0, max_r);
+    Corners {
+        top_left: clamp_r(style.and_then(|s| s.border_top_left_radius)),
+        top_right: clamp_r(style.and_then(|s| s.border_top_right_radius)),
+        bottom_right: clamp_r(style.and_then(|s| s.border_bottom_right_radius)),
+        bottom_left: clamp_r(style.and_then(|s| s.border_bottom_left_radius)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_liquid_glass_primitive(
+    id: u64,
+    bounds_css: Bounds<Pixels>,
+    viewport_size_css: gpui::Size<Pixels>,
+    scale: f32,
+    opacity: f32,
+    style: Option<&crate::style::StyleDesc>,
+    config: &GlassConfig,
+    anim: &GlassAnimState,
+    registry: &SharedGlassRegistry,
+) -> gpui::LiquidGlass {
+    let base_w = f32::from(bounds_css.size.width).max(1.0);
+    let base_h = f32::from(bounds_css.size.height).max(1.0);
+    let (swell_x, swell_y) = pressed_lens(anim.press_spring.value, config.press_scale);
+    let scale_x = swell_x + anim.hover_x_spring.value;
+    let scale_y = swell_y + anim.hover_y_spring.value;
+
+    let body_w_css = (base_w * scale_x).max(1.0);
+    let body_h_css = (base_h * scale_y).max(1.0);
+    let body_x_css =
+        f32::from(bounds_css.origin.x) - (body_w_css - base_w) * 0.5 + anim.pull_x_spring.value;
+    let body_y_css =
+        f32::from(bounds_css.origin.y) - (body_h_css - base_h) * 0.5 + anim.pull_y_spring.value;
+    let body_bounds_css = Bounds {
+        origin: gpui::point(gpui::px(body_x_css), gpui::px(body_y_css)),
+        size: gpui::size(gpui::px(body_w_css), gpui::px(body_h_css)),
+    };
+
+    let unit_css = (body_h_css / DESIGN_HEIGHT).max(1e-4);
+    let unit = unit_css * scale;
+    let device_px = 1.0 / unit;
+    let css_px = 1.0 / unit_css;
+    let bevel = config.bevel.max(2.0);
+
+    let corners_css = resolved_corner_radii_css(style, body_w_css, body_h_css);
+    let band_du = match config.bend_mode {
+        GlassBendMode::Bezel if config.bezel_depth > 0.0 => config.bezel_depth / unit_css,
+        _ => config.band.unwrap_or(0.0).max(0.0) / unit_css,
+    };
+    let max_field_r = (body_w_css.min(body_h_css) * 0.5 - 0.5).max(0.0);
+    let min_field_css = band_du * unit_css;
+    let field_corners_css = Corners {
+        top_left: corners_css.top_left.max(min_field_css).min(max_field_r),
+        top_right: corners_css.top_right.max(min_field_css).min(max_field_r),
+        bottom_right: corners_css.bottom_right.max(min_field_css).min(max_field_r),
+        bottom_left: corners_css.bottom_left.max(min_field_css).min(max_field_r),
+    };
+
+    let body_center_css_x = body_x_css + body_w_css * 0.5;
+    let body_center_css_y = body_y_css + body_h_css * 0.5;
+
+    let avg_corner_css = (corners_css.top_left
+        + corners_css.top_right
+        + corners_css.bottom_right
+        + corners_css.bottom_left)
+        * 0.25;
+    let avg_field_css = (field_corners_css.top_left
+        + field_corners_css.top_right
+        + field_corners_css.bottom_right
+        + field_corners_css.bottom_left)
+        * 0.25;
+
+    let (near_count, near_box, near_shape, max_bridge_px) =
+        if let Some(group) = config.effective_cohesion_group() {
+            let res = select_cohesion_neighbors(
+                id,
+                group,
+                body_bounds_css,
+                config.cohesion,
+                unit_css,
+                registry,
+            );
+            registry.borrow_mut().curr_frame.push(GlassPaintedEntry {
+                id,
+                group: group.to_string(),
+                body_bounds_css,
+                corner_radius_css: avg_corner_css,
+                field_radius_css: avg_field_css,
+                bevel,
+            });
+            res
+        } else {
+            (0, [[0.0; 4]; 4], [[0.0; 4]; 4], 0.0)
+        };
+
+    let is_clear = config.material == GlassMaterial::Clear;
+    let textured = is_clear;
+    let strength = (config.strength * opacity).clamp(0.0, 2.0);
+    let clear_factor = if textured { 1.0 } else { 0.0 };
+
+    let mut flags = 0u32;
+    if textured {
+        flags |= gpui::LiquidGlass::FLAG_TEXTURED;
+    }
+    if config.shadow_flush {
+        flags |= gpui::LiquidGlass::FLAG_SHADOW_FLUSH;
+    }
+    if config.cursor_light {
+        flags |= gpui::LiquidGlass::FLAG_CURSOR_LIGHT;
+    }
+    let outline_width_css = config
+        .outline_width
+        .or_else(|| style.and_then(|s| s.outline_width).map(|w| w as f32))
+        .unwrap_or(0.0)
+        .max(0.0);
+    if outline_width_css > 0.0 {
+        flags |= gpui::LiquidGlass::FLAG_HAS_OUTLINE;
+    }
+    if textured && config.mirror > 0.0 {
+        flags |= gpui::LiquidGlass::FLAG_MIRROR_ENABLED;
+    }
+
+    let default_refract = match config.bend_mode {
+        GlassBendMode::Radial => 28.0,
+        _ => 37.0,
+    };
+    let refract = config.refract.unwrap_or(default_refract);
+    let frost_blur_css = config.blur.unwrap_or_else(|| match config.bend_mode {
+        GlassBendMode::Radial => 18.0,
+        _ => 0.0,
+    });
+    let frost_cover = config
+        .frost
+        .unwrap_or(if is_clear { 0.0 } else { 0.25 })
+        .clamp(0.0, 1.0);
+
+    let default_tint = if is_clear {
+        [1.0, 1.0, 1.0, 0.06]
+    } else {
+        [0.92, 0.95, 1.0, 0.24]
+    };
+    let mut tint_color = config.tint_color.unwrap_or(default_tint);
+    if let Some(alpha) = config.tint_alpha {
+        tint_color[3] = alpha.clamp(0.0, 1.0);
+    }
+
+    let border_width_css = config
+        .border_width
+        .or_else(|| style.and_then(|s| s.border_width).map(|w| w as f32))
+        .unwrap_or(1.0)
+        .max(0.0);
+    let border_color = config
+        .border_color
+        .or_else(|| {
+            style
+                .and_then(|s| s.border_color.as_deref())
+                .and_then(crate::color::parse_color_rgba)
+                .map(|c| [c.r, c.g, c.b, c.a])
+        })
+        .unwrap_or([1.0, 1.0, 1.0, 0.35]);
+    let outline_color = config
+        .outline_color
+        .or_else(|| {
+            style
+                .and_then(|s| s.outline_color.as_deref())
+                .and_then(crate::color::parse_color_rgba)
+                .map(|c| [c.r, c.g, c.b, c.a])
+        })
+        .unwrap_or([1.0, 1.0, 1.0, 0.16]);
+
+    let shadow_opacity = config
+        .shadow_opacity
+        .unwrap_or(if is_clear { 0.14 } else { 0.1 });
+    let shadow_softness = config.shadow_softness.max(1.0);
+    let shadow_offset = config.shadow_offset;
+
+    let mut light_dir = STUDIO_LIGHT_DIR;
+    let mut light_mix = 0.2;
+    let mut pointer_light = [0.0; 4];
+    let active_hover = !config.disabled && config.hovered.unwrap_or(anim.hovered);
+    let active_press = !config.disabled && config.pressed.unwrap_or(anim.pressed_pointer);
+
+    if let Some(cursor) = anim.cursor_pos {
+        let dx_css = f32::from(cursor.x) - body_center_css_x;
+        let dy_css = f32::from(cursor.y) - body_center_css_y;
+        let len = (dx_css * dx_css + dy_css * dy_css).sqrt();
+        if len > 1.0 && config.cursor_light {
+            light_dir = [dx_css / len, dy_css / len];
+            light_mix = if active_press { 0.85 } else { 0.55 };
+        }
+        if (active_hover || active_press) && config.cursor_light && config.interactive {
+            pointer_light = [
+                dx_css / unit_css,
+                dy_css / unit_css,
+                (body_w_css.max(body_h_css) * 0.55) / unit_css,
+                if active_press { 0.18 } else { 0.08 } * strength,
+            ];
+        }
+    }
+
+    let glow = if anim.press_spring.value > 1e-3 && config.press_glow > 0.0 {
+        let (gx_du, gy_du) = anim
+            .cursor_pos
+            .map(|c| {
+                (
+                    (f32::from(c.x) - body_center_css_x) / unit_css,
+                    (f32::from(c.y) - body_center_css_y) / unit_css,
+                )
+            })
+            .unwrap_or((0.0, 0.0));
+        [
+            gx_du,
+            gy_du,
+            (body_w_css.max(body_h_css) * 0.65) / unit_css,
+            anim.press_spring.value * config.press_glow * strength,
+        ]
+    } else {
+        [0.0; 4]
+    };
+
+    let radial_x =
+        config.radial.max(0.0) * f32::from(viewport_size_css.width).max(body_w_css) / unit_css;
+    let radial_y =
+        config.radial.max(0.0) * f32::from(viewport_size_css.height).max(body_h_css) / unit_css;
+
+    let reach_css = (body_h_css * 0.55).clamp(24.0, 90.0);
+    let mirror_strength = (strength * config.mirror.max(0.0) * clear_factor).min(1.5);
+    let mirror_depth_du = (0.28_f32 * body_w_css.min(body_h_css) * 0.5).max(8.0) / unit_css;
+    let mirror_reach_du = reach_css / unit_css;
+
+    let body_bounds = body_bounds_css.scale(scale);
+    let cohesion_pad = max_bridge_px * scale;
+    let pad_x = ((shadow_softness * 1.4 * unit).max(20.0 * scale) + 16.0 * scale).max(cohesion_pad);
+    let pad_top =
+        ((shadow_softness * 0.9 * unit).max(16.0 * scale) + 16.0 * scale).max(cohesion_pad);
+    let pad_bottom = (((shadow_softness * 1.6 + shadow_offset * 1.6) * unit).max(24.0 * scale)
+        + 16.0 * scale)
+        .max(cohesion_pad);
+
+    let paint_bounds = Bounds {
+        origin: gpui::point(
+            ScaledPixels(body_bounds.origin.x.0 - pad_x),
+            ScaledPixels(body_bounds.origin.y.0 - pad_top),
+        ),
+        size: gpui::size(
+            ScaledPixels(body_bounds.size.width.0 + pad_x * 2.0),
+            ScaledPixels(body_bounds.size.height.0 + pad_top + pad_bottom),
+        ),
+    };
+
+    gpui::LiquidGlass {
+        order: 0,
+        bend_mode: config.bend_mode.as_u32(),
+        flags,
+        near_count,
+        bounds: paint_bounds,
+        content_mask: Default::default(),
+        body_bounds,
+        corner_radii: Corners {
+            top_left: ScaledPixels(corners_css.top_left * scale),
+            top_right: ScaledPixels(corners_css.top_right * scale),
+            bottom_right: ScaledPixels(corners_css.bottom_right * scale),
+            bottom_left: ScaledPixels(corners_css.bottom_left * scale),
+        },
+        field_radii: Corners {
+            top_left: ScaledPixels(field_corners_css.top_left * scale),
+            top_right: ScaledPixels(field_corners_css.top_right * scale),
+            bottom_right: ScaledPixels(field_corners_css.bottom_right * scale),
+            bottom_left: ScaledPixels(field_corners_css.bottom_left * scale),
+        },
+        surface_color: config.surface_color,
+        tint_color,
+        border_color,
+        outline_color,
+        metrics: [unit, device_px, css_px, bevel],
+        refraction_a: [band_du, refract, config.magnify, config.dispersion],
+        refraction_b: [
+            config.blur_center,
+            config.blur_edge,
+            frost_cover,
+            frost_blur_css.max(0.0) / unit_css,
+        ],
+        refraction_c: [
+            config.blur_mix.clamp(0.0, 1.0),
+            1.0,
+            config.saturation.max(0.0),
+            config.bend_curve.max(0.05),
+        ],
+        refraction_d: [
+            0.35 * config.edge_band.max(0.05),
+            config.edge_clear.clamp(0.0, 1.0),
+            strength,
+            light_mix,
+        ],
+        lighting_a: [
+            0.55 * strength * config.rim,
+            config.rim_width.max(0.05),
+            0.02 * config.fresnel,
+            0.10 * strength * config.inner_shading,
+        ],
+        lighting_b: [
+            0.30 * strength * config.top_reflection,
+            0.02 * strength * config.top_reflection,
+            0.08 * strength * config.caustic,
+            border_width_css / unit_css,
+        ],
+        shadow_params: [
+            shadow_opacity,
+            shadow_softness,
+            shadow_offset,
+            outline_width_css / unit_css,
+        ],
+        bezel_params: [
+            config.bezel_depth.max(0.0) / unit_css,
+            config.bezel_bend / unit_css,
+            config.bezel_zoom.clamp(0.25, 8.0),
+            config.bezel_shine.clamp(0.0, 1.0),
+        ],
+        dir_radial: [light_dir[0], light_dir[1], radial_x, radial_y],
+        mirror_params: [
+            0.75 * mirror_strength,
+            0.55 * mirror_strength,
+            mirror_depth_du,
+            mirror_reach_du,
+        ],
+        glow,
+        pointer_light,
+        near_box,
+        near_shape,
+    }
+}
+
+// ── Custom GPUI Element Wrapper ──────────────────────────────────────
+
+struct LiquidGlassElement {
+    id: u64,
+    config: GlassConfig,
+    style: Option<crate::style::StyleDesc>,
+    anim_state: Rc<RefCell<GlassAnimState>>,
+    registry: SharedGlassRegistry,
+    child: gpui::AnyElement,
+}
+
+impl IntoElement for LiquidGlassElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for LiquidGlassElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Self::PrepaintState {
+        let _ = self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        let now = web_time::Instant::now();
+        let (moving, primitive) = {
+            let mut anim = self.anim_state.borrow_mut();
+            anim.last_bounds_css = Some(bounds);
+            let moving = anim.step(&self.config, now);
+            let opacity = self
+                .style
+                .as_ref()
+                .and_then(|s| s.opacity)
+                .map(|v| v as f32)
+                .unwrap_or(1.0);
+            let primitive = build_liquid_glass_primitive(
+                self.id,
+                bounds,
+                window.viewport_size(),
+                window.scale_factor(),
+                opacity,
+                self.style.as_ref(),
+                &self.config,
+                &anim,
+                &self.registry,
+            );
+            (moving, primitive)
+        };
+
+        if moving {
+            window.request_animation_frame();
+        }
+
+        if self.config.interactive && !self.config.disabled {
+            let anim_move = self.anim_state.clone();
+            let track_cursor = self.config.cursor_light || self.config.pull > 0.0;
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let mut anim = anim_move.borrow_mut();
+                if !(anim.hovered || anim.pressed_pointer) {
+                    return;
+                }
+                anim.cursor_pos = Some(event.position);
+                if track_cursor && (anim.pressed_pointer || anim.hovered) {
+                    window.refresh();
+                }
+            });
+
+            let anim_up = self.anim_state.clone();
+            window.on_mouse_event(move |_event: &MouseUpEvent, phase, window, _cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let mut anim = anim_up.borrow_mut();
+                if anim.pressed_pointer {
+                    anim.pressed_pointer = false;
+                    anim.drag_origin = None;
+                    window.refresh();
+                }
+            });
+        }
+
+        window.paint_liquid_glass(primitive);
+        self.child.paint(window, cx);
+    }
+}
+
+// ── CustomElement Adapter ────────────────────────────────────────────
+
+pub struct GlassElement {
+    id: u64,
+    raw_props: HashMap<String, serde_json::Value>,
+    anim_state: Rc<RefCell<GlassAnimState>>,
+}
+
+impl GlassElement {
+    pub fn new(id: u64) -> Self {
+        Self {
+            id,
+            raw_props: HashMap::new(),
+            anim_state: Rc::new(RefCell::new(GlassAnimState {
+                press_spring: SpringState::new(0.0),
+                hover_x_spring: SpringState::new(0.0),
+                hover_y_spring: SpringState::new(0.0),
+                pull_x_spring: SpringState::new(0.0),
+                pull_y_spring: SpringState::new(0.0),
+                ..Default::default()
+            })),
+        }
+    }
+}
+
+impl CustomElement for GlassElement {
+    fn render(
+        &mut self,
+        ctx: CustomRenderContext,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<GpuixView>,
+    ) -> gpui::AnyElement {
+        let config = GlassConfig::from_raw_props(&self.raw_props);
+        let style_owned = ctx.style.cloned();
+
+        let mut el = gpui::div().id(ElementId::Name(format!("glass-{}", self.id).into()));
+        if let Some(style) = ctx.style {
+            // Leave background and shadow to the optical Liquid Glass shader so a
+            // caller-supplied border/layout style never paints an opaque slab behind
+            // its own children unless explicitly styled by child elements.
+            let mut inner_style = style.clone();
+            inner_style.background = None;
+            inner_style.background_color = None;
+            inner_style.box_shadow = None;
+            el = apply_interactive_styles(el, &inner_style);
+
+            if crate::style::should_occlude(style) || config.interactive {
+                el = if style.pointer_events.as_deref() == Some("auto") {
+                    el.occlude()
+                } else {
+                    el.block_mouse_except_scroll()
+                };
+            }
+        } else if config.interactive {
+            el = el.block_mouse_except_scroll();
+        }
+
+        if ctx.style.and_then(|s| s.position.as_deref()).is_none() {
+            el = el.relative();
+        }
+
+        el = crate::automation::track_host_bounds(el, ctx.id, None, ctx.paint_reporter.clone());
+
+        if let Some(handle) = ctx.focus_handle {
+            el = el.track_focus(handle);
+            el = apply_focus_visible(el, ctx.id, ctx.style, ctx.keyboard_focus.as_deref());
+        }
+        if let Some(tab_index) = ctx
+            .props
+            .get("tabIndex")
+            .and_then(|value| value.as_i64())
+            .and_then(|index| isize::try_from(index).ok())
+        {
+            el = el.tab_index(tab_index).tab_stop(tab_index >= 0);
+        }
+
+        el = crate::accessibility::apply_accessibility(el, ctx.props, None);
+
+        // Wire JS events + internal optical hover/press feedback with a single `.on_hover` call.
+        el = wire_glass_events(el, &ctx, &config, &self.anim_state);
+
+        if ctx.events.contains("mouseDown") && ctx.events.contains("mouseMove") {
+            el = el.capture_pointer();
+        }
+
+        for child in ctx.children {
+            el = el.child(child);
+        }
+
+        LiquidGlassElement {
+            id: self.id,
+            config,
+            style: style_owned,
+            anim_state: self.anim_state.clone(),
+            registry: ctx.glass_registry,
+            child: el.into_any_element(),
+        }
+        .into_any_element()
+    }
+
+    fn set_prop(&mut self, key: &str, value: serde_json::Value) {
+        if value.is_null() {
+            self.raw_props.remove(key);
+        } else {
+            self.raw_props.insert(key.to_string(), value);
+        }
+    }
+
+    fn supported_props(&self) -> &'static [&'static str] {
+        SUPPORTED_PROPS
+    }
+
+    fn supported_events(&self) -> &'static [&'static str] {
+        SUPPORTED_EVENTS
+    }
+
+    fn destroy(&mut self) {
+        self.raw_props.clear();
+    }
+}
+
+fn wire_glass_events(
+    mut el: gpui::Stateful<gpui::Div>,
+    ctx: &CustomRenderContext,
+    config: &GlassConfig,
+    anim_state: &Rc<RefCell<GlassAnimState>>,
+) -> gpui::Stateful<gpui::Div> {
+    let id = ctx.id;
+    let has_click = ctx.events.contains("click");
+    let has_aux_click = ctx.events.contains("auxClick");
+    let has_mouse_down = ctx.events.contains("mouseDown");
+    let has_mouse_up = ctx.events.contains("mouseUp");
+    let has_mouse_move = ctx.events.contains("mouseMove");
+    let has_enter = ctx.events.contains("mouseEnter");
+    let has_leave = ctx.events.contains("mouseLeave");
+    let has_outside = ctx.events.contains("mouseDownOutside");
+    let has_key_down = ctx.events.contains("keyDown");
+    let has_key_up = ctx.events.contains("keyUp");
+    let has_file_drop = ctx.events.contains("fileDrop");
+
+    // Click first (before mouseUp) to preserve standard JS mouseUp -> click order.
+    if has_click {
+        let callback = ctx.event_callback.clone();
+        el = el.on_mouse_up(MouseButton::Left, move |mouse_event, _window, _cx| {
+            emit_event_full(&callback, id, "click", |p| {
+                let (x, y) = point_to_xy(mouse_event.position);
+                p.x = Some(x);
+                p.y = Some(y);
+                p.button = Some(0);
+                p.modifiers = Some(mouse_event.modifiers.into());
+                p.click_count = Some(mouse_event.click_count as u32);
+                p.is_right_click = Some(false);
+            });
+        });
+        el = crate::accessibility::apply_a11y_click(el, ctx.events, id, ctx.event_callback);
+    }
+
+    if has_aux_click {
+        let callback = ctx.event_callback.clone();
+        el = el.on_aux_click(move |click_event, _window, _cx| {
+            emit_event_full(&callback, id, "auxClick", |p| {
+                let (x, y) = point_to_xy(click_event.position());
+                p.x = Some(x);
+                p.y = Some(y);
+                p.modifiers = Some(click_event.modifiers().into());
+                p.click_count = Some(click_event.click_count() as u32);
+                p.is_right_click = Some(click_event.is_right_click());
+            });
+        });
+    }
+
+    if config.interactive || has_enter || has_leave {
+        let anim_hover = anim_state.clone();
+        let interactive = config.interactive && !config.disabled;
+        let callback = ctx.event_callback.clone();
+        el = el.on_hover(move |&hovered, window, _cx| {
+            {
+                let mut anim = anim_hover.borrow_mut();
+                if anim.hovered != hovered {
+                    anim.hovered = hovered;
+                    if interactive {
+                        window.refresh();
+                    }
+                }
+            }
+            if hovered && has_enter {
+                emit_event_full(&callback, id, "mouseEnter", |p| {
+                    p.hovered = Some(true);
+                });
+            } else if !hovered && has_leave {
+                emit_event_full(&callback, id, "mouseLeave", |p| {
+                    p.hovered = Some(false);
+                });
+            }
+        });
+    }
+
+    if config.interactive && !config.disabled {
+        let anim_down = anim_state.clone();
+        let callback = ctx.event_callback.clone();
+        el = el.on_mouse_down(MouseButton::Left, move |mouse_event, window, _cx| {
+            {
+                let mut anim = anim_down.borrow_mut();
+                anim.pressed_pointer = true;
+                anim.drag_origin = Some(mouse_event.position);
+                anim.cursor_pos = Some(mouse_event.position);
+            }
+            window.refresh();
+            if has_mouse_down {
+                emit_mouse_payload(&callback, id, "mouseDown", mouse_event);
+            }
+        });
+        if has_mouse_down {
+            for &button in &[MouseButton::Middle, MouseButton::Right] {
+                let callback = ctx.event_callback.clone();
+                el = el.on_mouse_down(button, move |mouse_event, _window, _cx| {
+                    emit_mouse_payload(&callback, id, "mouseDown", mouse_event);
+                });
+            }
+        }
+    } else if has_mouse_down {
+        for &button in &[MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            let callback = ctx.event_callback.clone();
+            el = el.on_mouse_down(button, move |mouse_event, _window, _cx| {
+                emit_mouse_payload(&callback, id, "mouseDown", mouse_event);
+            });
+        }
+    }
+
+    if has_mouse_up {
+        for &button in &[MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            let anim_up = anim_state.clone();
+            let callback = ctx.event_callback.clone();
+            el = el.on_mouse_up(button, move |mouse_event, window, _cx| {
+                if button == MouseButton::Left {
+                    let mut anim = anim_up.borrow_mut();
+                    if anim.pressed_pointer {
+                        anim.pressed_pointer = false;
+                        anim.drag_origin = None;
+                        window.refresh();
+                    }
+                }
+                emit_mouse_up_payload(&callback, id, "mouseUp", mouse_event);
+            });
+        }
+    }
+
+    if has_mouse_move {
+        let anim_move = anim_state.clone();
+        let callback = ctx.event_callback.clone();
+        el = el.on_mouse_move(move |mouse_event, _window, _cx| {
+            anim_move.borrow_mut().cursor_pos = Some(mouse_event.position);
+            emit_event_full(&callback, id, "mouseMove", |p| {
+                let (x, y) = point_to_xy(mouse_event.position);
+                p.x = Some(x);
+                p.y = Some(y);
+                p.modifiers = Some(mouse_event.modifiers.into());
+                p.pressed_button = mouse_event.pressed_button.map(mouse_button_to_u32);
+            });
+        });
+    }
+
+    if has_outside {
+        let callback = ctx.event_callback.clone();
+        el = el.on_mouse_down_out(move |mouse_event, _window, _cx| {
+            emit_mouse_payload(&callback, id, "mouseDownOutside", mouse_event);
+        });
+    }
+
+    if has_key_down {
+        let callback = ctx.event_callback.clone();
+        el = el.on_key_down(move |key_event, _window, _cx| {
+            emit_key_event(
+                &callback,
+                id,
+                "keyDown",
+                &key_event.keystroke,
+                Some(key_event.is_held),
+            );
+        });
+    }
+
+    if has_key_up {
+        let callback = ctx.event_callback.clone();
+        el = el.on_key_up(move |key_event, _window, _cx| {
+            emit_key_event(&callback, id, "keyUp", &key_event.keystroke, None);
+        });
+    }
+
+    if has_file_drop {
+        let callback = ctx.event_callback.clone();
+        el = el.on_drop(move |dropped: &gpui::ExternalPaths, window, _cx| {
+            emit_file_drop(&callback, id, dropped, window.mouse_position());
+        });
+    }
+
+    el
+}
+
+fn emit_mouse_payload(
+    callback: &Option<EventCallback>,
+    id: u64,
+    event_type: &str,
+    mouse_event: &gpui::MouseDownEvent,
+) {
+    emit_event_full(callback, id, event_type, |p| {
+        let (x, y) = point_to_xy(mouse_event.position);
+        p.x = Some(x);
+        p.y = Some(y);
+        p.button = Some(mouse_button_to_u32(mouse_event.button));
+        p.click_count = Some(mouse_event.click_count as u32);
+        p.modifiers = Some(mouse_event.modifiers.into());
+    });
+}
+
+fn emit_mouse_up_payload(
+    callback: &Option<EventCallback>,
+    id: u64,
+    event_type: &str,
+    mouse_event: &gpui::MouseUpEvent,
+) {
+    emit_event_full(callback, id, event_type, |p| {
+        let (x, y) = point_to_xy(mouse_event.position);
+        p.x = Some(x);
+        p.y = Some(y);
+        p.button = Some(mouse_button_to_u32(mouse_event.button));
+        p.click_count = Some(mouse_event.click_count as u32);
+        p.modifiers = Some(mouse_event.modifiers.into());
+    });
+}
+
+/// Factory creating `<glass>` custom elements.
+pub struct GlassFactory;
+
+impl CustomElementFactory for GlassFactory {
+    fn element_type(&self) -> &str {
+        "glass"
+    }
+
+    fn create(&self, id: u64) -> Box<dyn CustomElement> {
+        Box::new(GlassElement::new(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spring_converges_and_settles_smoothly() {
+        let mut s = SpringState::new(0.0);
+        let mut steps = 0;
+        while step_spring(&mut s, 1.0, PRESS, 1.0 / 60.0) {
+            steps += 1;
+            assert!(steps < 300, "spring did not settle within 5s");
+        }
+        assert!((s.value - 1.0).abs() < 1e-4);
+        assert_eq!(s.velocity, 0.0);
+    }
+
+    #[test]
+    fn rubber_band_is_monotonic_and_bounded() {
+        let limit = 12.0;
+        let a = rubber_band(4.0, limit);
+        let b = rubber_band(40.0, limit);
+        let c = rubber_band(-400.0, limit);
+        assert!(a > 0.0 && a < b && b < limit);
+        assert!(c < 0.0 && c > -limit);
+        assert_eq!(rubber_band(10.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn cohesion_softness_falls_off_across_reach() {
+        assert_eq!(cohesion_softness(0.0, 40.0, 14.0), 14.0);
+        let mid = cohesion_softness(20.0, 40.0, 14.0);
+        assert!(mid > 0.0 && mid < 14.0);
+        assert_eq!(cohesion_softness(40.0, 40.0, 14.0), 0.0);
+        assert_eq!(cohesion_softness(60.0, 40.0, 14.0), 0.0);
+    }
+
+    #[test]
+    fn pressed_lens_swells_asymmetrically() {
+        assert_eq!(pressed_lens(0.0, 0.06), (1.0, 1.0));
+        let (sx, sy) = pressed_lens(1.0, 0.06);
+        assert!(sx > sy && sy > 1.0);
+    }
+
+    #[test]
+    fn optics_merge_and_primitive_units_stay_valid() {
+        let raw = HashMap::from([
+            ("material".to_string(), serde_json::json!("clear")),
+            ("bendMode".to_string(), serde_json::json!("bezel")),
+            ("blur".to_string(), serde_json::json!(12.0)),
+            ("cohesion".to_string(), serde_json::json!(16.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("bar")),
+            (
+                "optics".to_string(),
+                serde_json::json!({
+                    "refract": 42.0,
+                    "bezelDepth": 15.0,
+                    "tintColor": "#3366ff"
+                }),
+            ),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        assert_eq!(config.material, GlassMaterial::Clear);
+        assert_eq!(config.bend_mode, GlassBendMode::Bezel);
+        assert_eq!(config.refract, Some(42.0));
+        assert_eq!(config.bezel_depth, 15.0);
+
+        let registry: SharedGlassRegistry = Default::default();
+        let other = Bounds {
+            origin: gpui::point(gpui::px(140.0), gpui::px(20.0)),
+            size: gpui::size(gpui::px(100.0), gpui::px(40.0)),
+        };
+        registry.borrow_mut().prev_frame.push(GlassPaintedEntry {
+            id: 2,
+            group: "bar".to_string(),
+            body_bounds_css: other,
+            corner_radius_css: 20.0,
+            field_radius_css: 20.0,
+            bevel: 62.0,
+        });
+
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(20.0)),
+            size: gpui::size(gpui::px(108.0), gpui::px(40.0)),
+        };
+        let anim = GlassAnimState::default();
+        let prim = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &config,
+            &anim,
+            &registry,
+        );
+        assert_eq!(prim.bend_mode, gpui::LiquidGlass::BEND_BEZEL);
+        assert_ne!(prim.flags & gpui::LiquidGlass::FLAG_TEXTURED, 0);
+        assert_eq!(prim.near_count, 1);
+        assert!(prim.bounds.size.width.0 > prim.body_bounds.size.width.0);
+        assert!(prim.metrics[0] > 0.0);
+        assert!((prim.refraction_b[3] * (40.0 / 120.0) - 12.0).abs() < 1e-3);
+    }
+}

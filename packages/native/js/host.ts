@@ -254,6 +254,7 @@ export type ElementType =
   | "code"
   | "diff"
   | "markdown"
+  | "glass"
   | "virtual-list"
   /** A native element another crate added with `register_custom_element`.
    *  Those names always contain a `-`. */
@@ -672,6 +673,66 @@ export interface AnchoredProps extends HostProps {
   /** `"window"` covers the whole viewport and tracks resizes natively. Ignores
    *  position, side, align, anchor, offset and fit. */
   fill?: "window"
+}
+
+export type GlassMaterial = "clear" | "tinted"
+export type GlassBendMode = "edge" | "radial" | "bezel"
+
+export interface GlassOptics {
+  frost?: number
+  blur?: number
+  blurMix?: number
+  refract?: number
+  magnify?: number
+  dispersion?: number
+  band?: number
+  bevel?: number
+  blurCenter?: number
+  blurEdge?: number
+  bendCurve?: number
+  edgeBand?: number
+  edgeClear?: number
+  radial?: number
+  bezelDepth?: number
+  bezelBend?: number
+  bezelZoom?: number
+  bezelShine?: number
+  strength?: number
+  saturation?: number
+  rim?: number
+  rimWidth?: number
+  fresnel?: number
+  innerShading?: number
+  topReflection?: number
+  caustic?: number
+  mirror?: number
+  tintColor?: string
+  tintAlpha?: number
+  surfaceColor?: string
+  borderColor?: string
+  borderWidth?: number
+  outlineColor?: string
+  outlineWidth?: number
+  shadowOpacity?: number
+  shadowSoftness?: number
+  shadowOffset?: number
+  shadowFlush?: boolean
+}
+
+export interface GlassProps extends HostProps, GlassOptics {
+  material?: GlassMaterial
+  bendMode?: GlassBendMode
+  optics?: GlassOptics
+  interactive?: boolean
+  pressScale?: number
+  pressGlow?: number
+  cursorLight?: boolean
+  pull?: number
+  cohesion?: number
+  cohesionGroup?: string
+  pressed?: boolean
+  hovered?: boolean
+  disabled?: boolean
 }
 
 export type MutationHost = Pick<GpuixRenderer, "applyBatch">

@@ -131,3 +131,9 @@ export interface HostContext {
 }
 
 export type { ElementIdAllocator, EventHandlerMap, NativeRenderer, RootEventHandlers }
+export type {
+  GlassBendMode,
+  GlassMaterial,
+  GlassOptics,
+  GlassProps,
+} from "@gpuix/native/host"

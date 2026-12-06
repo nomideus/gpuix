@@ -9,6 +9,7 @@
     "test": "vitest run --exclude '**/*.perf.test.tsx'",
     "test:perf": "NODE_ENV=production vitest run --no-file-parallelism chat.perf.test.tsx timeline.perf.test.tsx rerender.perf.test.tsx",
     "native-text": "bun --hot native-text.tsx",
+    "liquid-glass": "bun --hot liquid-glass.tsx",
     "chat": "bun --hot chat.tsx",
     "chat-solid": "bun --hot solid/chat.tsx",
     "infinite-chat": "bun --hot infinite-chat.tsx",

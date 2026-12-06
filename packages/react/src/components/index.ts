@@ -38,6 +38,7 @@ export const gpuixComponents = {
   input: "input",
   textarea: "textarea",
   anchored: "anchored",
+  glass: "glass",
   "virtual-list": "virtual-list",
 } as const
 

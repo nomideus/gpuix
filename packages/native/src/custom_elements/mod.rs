@@ -16,6 +16,7 @@ use crate::renderer::EventCallback;
 pub mod anchored;
 pub mod code;
 pub mod diff;
+pub mod glass;
 pub mod img;
 pub mod input;
 pub mod markdown;
@@ -57,6 +58,10 @@ pub struct CustomRenderContext<'a> {
     pub highlight_set: Option<std::sync::Arc<crate::text::HighlightContext>>,
     /// Retained custom props, including `role` and `aria-*`.
     pub props: &'a HashMap<String, serde_json::Value>,
+    /// Per-frame liquid glass cohesion registry shared across `<glass>` instances.
+    pub(crate) glass_registry: glass::SharedGlassRegistry,
+    /// Paint-driven layout reporter (`onLayout`), when subscribed.
+    pub(crate) paint_reporter: Option<crate::automation::PaintReporter>,
 }
 
 impl CustomRenderContext<'_> {
@@ -283,6 +288,7 @@ const RESERVED_ELEMENT_TYPES: &[&str] = &[
     "code",
     "diff",
     "markdown",
+    "glass",
 ];
 
 /// Why [`register_custom_element`] refused a factory.
@@ -405,6 +411,7 @@ impl CustomElementRegistry {
         registry.register(Box::new(code::CodeFactory));
         registry.register(Box::new(diff::DiffFactory));
         registry.register(Box::new(markdown::MarkdownFactory));
+        registry.register(Box::new(glass::GlassFactory));
         for make in registered_factories() {
             registry.register(make());
         }
