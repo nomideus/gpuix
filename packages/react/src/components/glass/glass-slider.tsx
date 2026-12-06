@@ -104,7 +104,7 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
 
     const handleMouseDown = useCallback(
       (event: EventPayload) => {
-        if (disabled) return
+        if (disabled || event.button !== 0) return
         draggingRef.current = true
         setDragging(true)
         if (typeof event.x === "number") {
@@ -124,7 +124,8 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
       [disabled, updateFromClientX]
     )
 
-    const handleMouseUp = useCallback(() => {
+    const handleMouseUp = useCallback((event: EventPayload) => {
+      if (event.button !== 0) return
       if (draggingRef.current) {
         draggingRef.current = false
         setDragging(false)

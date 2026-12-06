@@ -10,7 +10,8 @@ import {
 import type { ReactElement, ReactNode } from "react"
 import type { EventPayload } from "@gpuix/native"
 import { motion } from "../index.js"
-import type { KeyEvent, StyleDesc } from "../../types/host.js"
+import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import { useGpuix } from "../../hooks/use-gpuix.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -30,7 +31,7 @@ interface GlassTabsContextValue {
   tabRects: Record<string, TabRect>
   registerTabRect: (value: string, rect: TabRect) => void
   unregisterTab: (value: string) => void
-  registerTabOrder: (value: string, disabled: boolean) => void
+  registerTabOrder: (value: string, disabled: boolean, instance: PublicInstance | null) => void
   navigateTab: (current: string, direction: "prev" | "next" | "first" | "last") => void
 }
 
@@ -62,7 +63,12 @@ export function GlassTabs({
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue)
   const [listRect, setListRect] = useState<TabRect | null>(null)
   const [tabRects, setTabRects] = useState<Record<string, TabRect>>({})
-  const tabOrderRef = useRef<Array<{ value: string; disabled: boolean }>>([])
+  const tabOrderRef = useRef<Array<{
+    value: string
+    disabled: boolean
+    instance: PublicInstance | null
+  }>>([])
+  const { renderer } = useGpuix()
 
   const value = controlledValue !== undefined ? controlledValue : uncontrolledValue
 
@@ -92,12 +98,13 @@ export function GlassTabs({
     })
   }, [])
 
-  const registerTabOrder = useCallback((tabValue: string, disabled: boolean) => {
+  const registerTabOrder = useCallback((tabValue: string, disabled: boolean, instance: PublicInstance | null) => {
     const existing = tabOrderRef.current.find((item) => item.value === tabValue)
     if (existing) {
       existing.disabled = disabled
+      existing.instance = instance
     } else {
-      tabOrderRef.current.push({ value: tabValue, disabled })
+      tabOrderRef.current.push({ value: tabValue, disabled, instance })
     }
   }, [])
 
@@ -129,9 +136,11 @@ export function GlassTabs({
             ? (currentIdx - 1 + enabled.length) % enabled.length
             : enabled.length - 1
       }
-      onSelect(enabled[targetIdx].value)
+      const target = enabled[targetIdx]!
+      onSelect(target.value)
+      if (target.instance) renderer?.focusElement?.(target.instance.id)
     },
-    [onSelect]
+    [onSelect, renderer]
   )
 
   const ctx = useMemo<GlassTabsContextValue>(
@@ -216,6 +225,7 @@ export function GlassTabList({
       tintAlpha={0.18}
       blur={14}
       frost={0.14}
+      {...rest.optics}
       {...rest}
       role="tablist"
       onLayout={handleLayout}
@@ -232,7 +242,7 @@ export interface GlassLensProps extends Omit<GlassLayerProps, "variant" | "child
 
 export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | null {
   const { value, listRect, tabRects } = useGlassTabsContext("GlassLens")
-  const activeRect = value ? tabRects[value] : undefined
+  const activeRect = value !== undefined ? tabRects[value] : undefined
   if (!activeRect) return null
 
   const left = listRect ? activeRect.x - listRect.x : 0
@@ -254,6 +264,7 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
     >
       <GlassLayer
         {...GLASS_OPTICS_PRESETS.lens}
+        {...rest.optics}
         {...rest}
         variant="lens"
         bendMode="bezel"
@@ -293,9 +304,10 @@ export function GlassTab({
   } = useGlassTabsContext("GlassTab")
   const { surface } = useGlassTheme()
   const selected = activeValue === tabValue
+  const tabRef = useRef<PublicInstance>(null)
 
   useEffect(() => {
-    registerTabOrder(tabValue, disabled)
+    registerTabOrder(tabValue, disabled, tabRef.current)
   }, [tabValue, disabled, registerTabOrder])
 
   useEffect(() => {
@@ -367,6 +379,7 @@ export function GlassTab({
 
   return (
     <div
+      ref={tabRef}
       role="tab"
       aria-selected={selected}
       aria-disabled={disabled || undefined}

@@ -64,6 +64,7 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
 
     const hostProps: GlassProps & { ref?: typeof ref } = {
       ...preset,
+      ...optics,
       material: resolvedMaterial,
       bendMode: bendMode ?? preset.bendMode ?? "edge",
       surfaceColor: surfaceColor ?? optics?.surfaceColor ?? surface.surfaceColor,

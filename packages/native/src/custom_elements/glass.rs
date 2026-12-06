@@ -609,7 +609,7 @@ impl GlassConfig {
 }
 
 fn opt_f32(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|v| v.is_finite()).map(|v| v as f32)
+    value.as_f64().map(|v| v as f32).filter(|v| v.is_finite())
 }
 
 fn val_f32(value: &serde_json::Value, fallback: f32) -> f32 {
@@ -799,7 +799,9 @@ fn build_liquid_glass_primitive(
 
     let is_clear = config.material == GlassMaterial::Clear;
     let textured = is_clear;
-    let strength = (config.strength * opacity).clamp(0.0, 2.0);
+    let strength = config.strength.clamp(0.0, 2.0);
+    let mut surface_color = config.surface_color;
+    surface_color[3] *= opacity.clamp(0.0, 1.0);
     let clear_factor = if textured { 1.0 } else { 0.0 };
 
     let mut flags = 0u32;
@@ -829,7 +831,7 @@ fn build_liquid_glass_primitive(
         _ => 37.0,
     };
     let refract = config.refract.unwrap_or(default_refract);
-    let frost_blur_css = config.blur.unwrap_or_else(|| match config.bend_mode {
+    let frost_blur_css = config.blur.unwrap_or(match config.bend_mode {
         GlassBendMode::Radial => 18.0,
         _ => 0.0,
     });
@@ -972,7 +974,7 @@ fn build_liquid_glass_primitive(
             bottom_right: ScaledPixels(field_corners_css.bottom_right * scale),
             bottom_left: ScaledPixels(field_corners_css.bottom_left * scale),
         },
-        surface_color: config.surface_color,
+        surface_color,
         tint_color,
         border_color,
         outline_color,
@@ -1097,6 +1099,19 @@ impl gpui::Element for LiquidGlassElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        // The lens paints before the styled child, so it must honor the child's
+        // visibility and empty layout rather than relying on Div::paint to hide it.
+        if bounds.size.width <= gpui::px(0.0)
+            || bounds.size.height <= gpui::px(0.0)
+            || self
+                .style
+                .as_ref()
+                .and_then(|style| style.visibility.as_deref())
+                == Some("hidden")
+        {
+            self.child.paint(window, cx);
+            return;
+        }
         let now = web_time::Instant::now();
         let (moving, primitive) = {
             let mut anim = self.anim_state.borrow_mut();
@@ -1144,8 +1159,8 @@ impl gpui::Element for LiquidGlassElement {
             });
 
             let anim_up = self.anim_state.clone();
-            window.on_mouse_event(move |_event: &MouseUpEvent, phase, window, _cx| {
-                if phase != DispatchPhase::Capture {
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _cx| {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                     return;
                 }
                 let mut anim = anim_up.borrow_mut();
@@ -1509,6 +1524,17 @@ impl CustomElementFactory for GlassFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optics_reject_numbers_outside_f32_range() {
+        let raw = HashMap::from([
+            ("refract".to_string(), serde_json::json!(1e100)),
+            ("pull".to_string(), serde_json::json!(-1e100)),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        assert_eq!(config.refract, None);
+        assert_eq!(config.pull, GlassConfig::default().pull);
+    }
 
     #[test]
     fn spring_converges_and_settles_smoothly() {

@@ -11,6 +11,42 @@ Write a React or Solid tree in TypeScript. GPUIX paints it with Metal, DirectX, 
 Everything above is GPUIX: the glass window, the cards, the schedule,
 and native text.
 
+## Liquid Glass (Linux fork)
+
+The `feat/liquid-glass` fork adds an in-window backdrop lens through the Linux
+wgpu renderer. Build the native addon from this checkout and its pinned `zed`
+submodule; the published native package does not contain this feature. It does
+not sample other desktop windows or require compositor blur.
+
+React exports `GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`, `GlassLens`,
+`GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` from `@gpuix/react/glass`.
+`GlassProvider` selects light/dark tokens. Run `examples/liquid-glass.tsx` for the
+showcase. Solid component equivalents are not yet implemented in this fork.
+
+```tsx
+<GlassCard optics={{ blur: 12, refract: 24 }} style={{ width: 320 }}>
+  <GlassButton onClick={save}>Save</GlassButton>
+</GlassCard>
+```
+
+Optical values resolve in this order: explicit props, `optics`, component
+presets. `bendMode` selects `edge`, `radial`, or `bezel`. `material="clear"`
+samples the backdrop; `material="tinted"` uses the procedural surface instead.
+`tintAlpha` is tint strength, not element opacity. `style.opacity` fades the
+whole lens and shadow and composes with ancestor opacity. Non-representable
+32-bit numeric optical values fall back to defaults.
+
+Glass buttons follow the headless Button keyboard contract: Enter activates on
+the first key-down, Space on release, and cancelled key events do not activate.
+Tab arrow navigation moves both selection and keyboard focus, skipping disabled
+tabs. Slider dragging starts and ends only with the primary mouse button.
+
+Linux's `TestGpuixRenderer` is unavailable: its guarded React integration tests
+are skipped, not evidence of Linux rendering. Validate Linux pixels with the
+GPUI wgpu offscreen tests. The live renderer's screenshot API currently also
+requires macOS or Windows; Linux window-level visual and interaction checks
+remain a separate verification gate.
+
 ## Quickstart
 
 Create an app from the official example. The command downloads only

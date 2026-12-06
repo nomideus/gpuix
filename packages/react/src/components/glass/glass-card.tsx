@@ -53,12 +53,13 @@ export const GlassCard = forwardRef<PublicInstance, GlassCardProps>(
         shadowOpacity={shadow.shadowOpacity}
         shadowSoftness={shadow.shadowSoftness}
         shadowOffset={shadow.shadowOffset}
+        {...rest.optics}
         {...rest}
         variant="card"
         material={material}
         bendMode={bendMode}
-        frost={frost ?? GLASS_OPTICS_PRESETS.card.frost}
-        blur={blur ?? GLASS_OPTICS_PRESETS.card.blur}
+        frost={frost ?? rest.optics?.frost ?? GLASS_OPTICS_PRESETS.card.frost}
+        blur={blur ?? rest.optics?.blur ?? GLASS_OPTICS_PRESETS.card.blur}
         style={cardStyle}
       >
         {children}

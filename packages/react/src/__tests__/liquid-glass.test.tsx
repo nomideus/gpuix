@@ -61,6 +61,7 @@ interface MockHarness {
 function createMockGlassHarness(): MockHarness {
   const elements = new Map<number, MockElement>()
   let rootId: number | null = null
+  let focusedId: number | null = null
 
   const removeFromParent = (childId: number) => {
     const child = elements.get(childId)
@@ -186,7 +187,8 @@ function createMockGlassHarness(): MockHarness {
       }
       return destroyedIds
     },
-    focusElement() {},
+    focusElement(id) { focusedId = id },
+    getFocusedElementId() { return focusedId },
     focusNext() {},
     focusPrevious() {},
     focusNextWithin() {},
@@ -263,6 +265,66 @@ function createMockGlassHarness(): MockHarness {
 }
 
 describe("Liquid Glass (@gpuix/react)", () => {
+  it("lets nested optics override presets while explicit props win", () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(<div>
+        <GlassLayer optics={{ refract: 11, blur: 7, frost: 0.3 }} blur={9} />
+        <GlassCard optics={{ refract: 13, blur: 8, frost: 0.4 }} />
+        <GlassButton optics={{ refract: 15, tintAlpha: 0.2 }} />
+      </div>)
+      const [layer, card, button] = h.findByType("glass")
+      expect(layer!.props.refract).toBe(11)
+      expect(layer!.props.blur).toBe(9)
+      expect(layer!.props.frost).toBe(0.3)
+      expect(card!.props.refract).toBe(13)
+      expect(card!.props.blur).toBe(8)
+      expect(card!.props.frost).toBe(0.4)
+      expect(button!.props.refract).toBe(15)
+      expect(button!.props.tintAlpha).toBe(0.2)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("honors cancelled keys, ignores held Enter, and activates Space on release", () => {
+    const h = createMockGlassHarness()
+    const click = vi.fn()
+    try {
+      h.render(<GlassButton onClick={click} onKeyDown={event => {
+        if (event.key === "enter" && event.modifiers?.shift) event.preventDefault()
+      }}>Save</GlassButton>)
+      const button = h.findByRole("button")[0]!
+      h.emit(button.id, "keyDown", { key: "enter", modifiers: { shift: true } })
+      h.emit(button.id, "keyDown", { key: "enter", isHeld: true })
+      h.emit(button.id, "keyDown", { key: "space" })
+      expect(click).not.toHaveBeenCalled()
+      h.emit(button.id, "keyUp", { key: "space" })
+      expect(click).toHaveBeenCalledTimes(1)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("ignores non-primary slider presses and releases", () => {
+    const h = createMockGlassHarness()
+    const change = vi.fn()
+    try {
+      h.render(<GlassRangeSlider defaultValue={20} onValueChange={change} />)
+      const slider = h.findByRole("slider")[0]!
+      h.emit(slider.id, "layout", { x: 100, width: 236 })
+      h.emit(slider.id, "mouseDown", { button: 2, x: 318 })
+      h.emit(slider.id, "mouseMove", { pressedButton: 2, x: 218 })
+      expect(change).not.toHaveBeenCalled()
+      h.emit(slider.id, "mouseDown", { button: 0, x: 218 })
+      h.emit(slider.id, "mouseUp", { button: 2 })
+      h.emit(slider.id, "mouseMove", { pressedButton: 0, x: 318 })
+      expect(change.mock.calls.map(([value]) => value)).toEqual([50, 100])
+    } finally {
+      h.unmount()
+    }
+  })
+
   it("forwards intrinsic <glass> props, nested optics, styles, and events", () => {
     const h = createMockGlassHarness()
     const clicks: number[] = []
@@ -382,12 +444,14 @@ describe("Liquid Glass (@gpuix/react)", () => {
       expect(buttons[1]!.props.tabIndex).toBe(-1)
 
       h.emit(buttons[0]!.id, "click")
-      h.emit(buttons[0]!.id, "keyDown", { key: "Enter" })
+      h.emit(buttons[0]!.id, "keyDown", { key: "enter" })
       h.emit(buttons[0]!.id, "keyDown", { key: "space" })
+      expect(onClick).toHaveBeenCalledTimes(2)
+      h.emit(buttons[0]!.id, "keyUp", { key: "space" })
       expect(onClick).toHaveBeenCalledTimes(3)
 
       h.emit(buttons[1]!.id, "click")
-      h.emit(buttons[1]!.id, "keyDown", { key: "Enter" })
+      h.emit(buttons[1]!.id, "keyDown", { key: "enter" })
       expect(onClick).toHaveBeenCalledTimes(3)
     } finally {
       h.unmount()
@@ -484,6 +548,10 @@ describe("Liquid Glass (@gpuix/react)", () => {
       // Keyboard ArrowRight wraps around disabled third tab back to first.
       h.emit(tabs[1]!.id, "keyDown", { key: "ArrowRight" })
       expect(h.getAllText()).toContain("Panel 1")
+      expect(h.renderer.getFocusedElementId?.()).toBe(tabs[0]!.id)
+      h.emit(h.renderer.getFocusedElementId!()!, "keyDown", { key: "ArrowRight" })
+      expect(h.getAllText()).toContain("Panel 2")
+      expect(h.renderer.getFocusedElementId?.()).toBe(tabs[1]!.id)
     } finally {
       h.unmount()
     }
