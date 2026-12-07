@@ -1,11 +1,14 @@
 ---
 "@gpuix/native": minor
 "@gpuix/react": minor
+"@gpuix/solid": minor
 ---
 
 Add the `<glass>` Liquid Glass element and the `@gpuix/react/glass` components
 (`GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`, `GlassSwitch`,
-`GlassRangeSlider`, `GlassDialog`), ported from
+`GlassRangeSlider`, `GlassDialog`), with the same components in
+`@gpuix/solid/glass`. Tokens and prop resolution live in `@gpuix/native/glass`.
+Ported from
 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass).
 
 The lens renders on macOS (Metal) and Linux (wgpu) from one WGSL shader; the

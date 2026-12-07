@@ -67,6 +67,11 @@
       "import": "./dist/components/tooltip.js",
       "default": "./dist/components/tooltip.js"
     },
+    "./glass": {
+      "types": "./dist/components/glass.d.ts",
+      "import": "./dist/components/glass.js",
+      "default": "./dist/components/glass.js"
+    },
     "./floating": {
       "types": "./dist/components/floating.d.ts",
       "import": "./dist/components/floating.js",

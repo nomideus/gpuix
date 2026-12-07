@@ -18,10 +18,13 @@ wgpu renderer. Build the native addon from this checkout and its pinned `zed`
 submodule; the published native package does not contain this feature. It does
 not sample other desktop windows or require compositor blur.
 
-React exports `GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`, `GlassLens`,
-`GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` from `@gpuix/react/glass`.
+React and Solid export `GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`,
+`GlassLens`, `GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` from
+`@gpuix/react/glass` and `@gpuix/solid/glass`, respectively. Tokens, optical
+defaults and keyboard navigation calculations are shared in `@gpuix/native/glass`.
 `GlassProvider` selects light/dark tokens. Run `examples/liquid-glass.tsx` for the
-showcase. Solid component equivalents are not yet implemented in this fork.
+React showcase. Both adapters honor cancelled button keys, tab focus movement,
+and primary-button-only slider dragging.
 
 ```tsx
 <GlassCard optics={{ blur: 12, refract: 24 }} style={{ width: 320 }}>

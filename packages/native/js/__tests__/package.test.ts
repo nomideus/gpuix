@@ -54,10 +54,10 @@ describe("native ESM package", () => {
       "node",
       "--input-type=module",
       "-e",
-      "Promise.all([import('@gpuix/native/host'), import('@gpuix/native/automation')]).then(([host, automation]) => console.log(typeof host.createMutationQueue, typeof automation.connectTest))",
+      "Promise.all([import('@gpuix/native/host'), import('@gpuix/native/automation'), import('@gpuix/native/glass')]).then(([host, automation, glass]) => console.log(typeof host.createMutationQueue, typeof automation.connectTest, typeof glass.resolveGlassLayerProps))",
     ])
     expect(imported.status, imported.stderr).toBe(0)
-    expect(imported.stdout.trim()).toBe("function function")
+    expect(imported.stdout.trim()).toBe("function function function")
 
     const browser = run([
       "node",

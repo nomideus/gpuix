@@ -9,6 +9,7 @@ import {
 } from "react"
 import type { ReactElement, ReactNode } from "react"
 import type { EventPayload } from "@gpuix/native"
+import { glassTabDirection, isGlassActivateKey, nextGlassTab } from "@gpuix/native/glass"
 import { motion } from "../index.js"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { useGpuix } from "../../hooks/use-gpuix.js"
@@ -116,25 +117,11 @@ export function GlassTabs({
 
   const navigateTab = useCallback(
     (current: string, direction: "prev" | "next" | "first" | "last") => {
-      const enabled = tabOrderRef.current.filter((item) => !item.disabled)
-      if (enabled.length === 0) return
-      const currentIdx = enabled.findIndex((item) => item.value === current)
-      let targetIdx = 0
-      if (direction === "first") {
-        targetIdx = 0
-      } else if (direction === "last") {
-        targetIdx = enabled.length - 1
-      } else if (direction === "next") {
-        targetIdx = currentIdx >= 0 ? (currentIdx + 1) % enabled.length : 0
-      } else {
-        targetIdx =
-          currentIdx >= 0
-            ? (currentIdx - 1 + enabled.length) % enabled.length
-            : enabled.length - 1
-      }
-      const target = enabled[targetIdx]!
-      onSelect(target.value)
-      if (target.instance) renderer?.focusElement?.(target.instance.id)
+      const target = nextGlassTab(tabOrderRef.current, current, direction)
+      if (target === undefined) return
+      onSelect(target)
+      const instance = tabOrderRef.current.find((tab) => tab.value === target)?.instance
+      if (instance) renderer?.focusElement?.(instance.id)
     },
     [onSelect, renderer]
   )
@@ -334,34 +321,12 @@ export function GlassTab({
   const handleKeyDown = useCallback(
     (event: KeyEvent) => {
       if (disabled) return
-      switch (event.key) {
-        case "left":
-        case "ArrowLeft":
-        case "up":
-        case "ArrowUp":
-          navigateTab(tabValue, "prev")
-          break
-        case "right":
-        case "ArrowRight":
-        case "down":
-        case "ArrowDown":
-          navigateTab(tabValue, "next")
-          break
-        case "home":
-        case "Home":
-          navigateTab(tabValue, "first")
-          break
-        case "end":
-        case "End":
-          navigateTab(tabValue, "last")
-          break
-        case "enter":
-        case "Enter":
-        case "space":
-        case " ":
-          onSelect(tabValue)
-          onClick?.()
-          break
+      const direction = glassTabDirection(event.key)
+      if (direction) {
+        navigateTab(tabValue, direction)
+      } else if (isGlassActivateKey(event.key)) {
+        onSelect(tabValue)
+        onClick?.()
       }
     },
     [disabled, navigateTab, onClick, onSelect, tabValue]

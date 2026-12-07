@@ -3,6 +3,7 @@ import type {
   AnchoredProps,
   CodeProps,
   DiffProps,
+  GlassProps,
   HostProps,
   ImgProps,
   InputProps,
@@ -62,6 +63,7 @@ export namespace JSX {
     code: SolidHostProps<CodeProps>
     diff: SolidHostProps<DiffProps>
     markdown: SolidHostProps<MarkdownProps>
+    glass: SolidHostProps<GlassProps>
     "virtual-list": SolidHostProps<VirtualListProps>
   }
 }
