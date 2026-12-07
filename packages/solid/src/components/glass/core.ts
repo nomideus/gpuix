@@ -972,6 +972,11 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     clampGlassSliderValue(props.defaultValue ?? 0, min(), max(), step())
   )
   const [dragging, setDragging] = createSignal(false)
+  // Disabling ends the drag, like GlassSwitch: re-enabling before release must
+  // not resume a press that started before.
+  createRenderEffect(() => {
+    if (disabled()) setDragging(false)
+  })
   const [track, setTrack] = createSignal<{ x: number; width: number }>()
   const value = () =>
     clampGlassSliderValue(

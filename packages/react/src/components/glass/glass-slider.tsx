@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useRef, useState } from "react"
+import { forwardRef, useCallback, useLayoutEffect, useRef, useState } from "react"
 import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
 import { clampGlassSliderValue as clampAndStep, glassSliderKeyValue } from "@gpuix/native/glass"
@@ -51,6 +51,13 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
     const [dragging, setDragging] = useState(false)
     const draggingRef = useRef(false)
     const [trackLayout, setTrackLayout] = useState<{ x: number; width: number } | null>(null)
+    // Disabling ends the drag, like GlassSwitch: re-enabling before release must
+    // not resume a press that started before.
+    useLayoutEffect(() => {
+      if (!disabled) return
+      draggingRef.current = false
+      setDragging(false)
+    }, [disabled])
 
     const currentValue = clampAndStep(
       controlledValue !== undefined ? controlledValue : uncontrolledValue,

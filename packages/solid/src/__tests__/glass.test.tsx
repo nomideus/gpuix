@@ -165,6 +165,42 @@ describe("Solid glass host contracts", () => {
     }
   })
 
+  it("ends a slider drag when disabled, even if re-enabled before release", () => {
+    const elements = new Map<number, { type: string; props: Record<string, any> }>()
+    const root = createRoot({
+      applyBatch(json: string) {
+        for (const [op, id, key, value] of JSON.parse(json)) {
+          if (op === "createElement") elements.set(id, { type: key, props: {} })
+          if (op === "setCustomProp") elements.get(id)!.props[key] = value
+          if (op === "destroyElement") elements.delete(id)
+        }
+        return []
+      },
+    } as NativeRenderer)
+    const [disabled, setDisabled] = createSignal(false)
+    const values: number[] = []
+    try {
+      root.render(() => (
+        <GlassRangeSlider defaultValue={0} disabled={disabled()} onValueChange={(value) => values.push(value)} />
+      ))
+      const id = [...elements].find(([, el]) => el.props.role === "slider")![0]
+      const thumb = () => [...elements.values()].find((el) => el.type === "glass")!.props
+      root.dispatch({ elementId: id, eventType: "layout", x: 0, y: 0, width: 236, height: 32 })
+      root.dispatch({ elementId: id, eventType: "mouseDown", button: 0, x: 60 })
+      root.flush()
+      const afterPress = values.length
+      expect(thumb().pressed).toBe(true)
+      setDisabled(true)
+      root.flush()
+      expect(thumb().pressed).toBe(false)
+      setDisabled(false)
+      root.dispatch({ elementId: id, eventType: "mouseMove", pressedButton: 0, x: 200 })
+      root.flush()
+      expect(values).toHaveLength(afterPress)
+      expect(thumb().pressed).toBe(false)
+    } finally { root.unmount() }
+  })
+
   it("reactively applies accessibility preferences through nested providers", () => {
     const elements = new Map<number, { type: string; props: Record<string, any> }>()
     const root = createRoot({

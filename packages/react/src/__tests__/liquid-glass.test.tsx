@@ -416,6 +416,28 @@ describe("Liquid Glass (@gpuix/react)", () => {
     }
   })
 
+  it("ends a slider drag when disabled, even if re-enabled before release", () => {
+    const h = createMockGlassHarness()
+    const values: number[] = []
+    const render = (disabled: boolean) => h.render(
+      <GlassRangeSlider defaultValue={0} disabled={disabled} onValueChange={(value) => values.push(value)} />
+    )
+    try {
+      render(false)
+      const id = h.findByRole("slider")[0]!.id
+      h.emit(id, "layout", { x: 0, y: 0, width: 236, height: 32 })
+      h.emit(id, "mouseDown", { button: 0, x: 60 })
+      const afterPress = values.length
+      expect(h.findByType("glass")[0]!.props.pressed).toBe(true)
+      render(true)
+      expect(h.findByType("glass")[0]!.props.pressed).toBe(false)
+      render(false)
+      h.emit(id, "mouseMove", { pressedButton: 0, x: 200 })
+      expect(values).toHaveLength(afterPress)
+      expect(h.findByType("glass")[0]!.props.pressed).toBe(false)
+    } finally { h.unmount() }
+  })
+
   it("honors cancelled Enter and Space events", () => {
     const h = createMockGlassHarness()
     const click = vi.fn()
