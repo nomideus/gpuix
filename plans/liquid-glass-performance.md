@@ -56,6 +56,9 @@ Read from the code, not yet measured:
   `look` is 0, and it still calls `sample_around` 9 times at the same point.
 - **Frames.** `GlassBadge` re-renders on a `setInterval` by default. Each
   interactive glass calls `window.refresh()` on every mouse move while hovered.
+  During slider drags in `examples/liquid-glass.tsx`, top-level React state
+  updates also rebuild the whole demo tree per pointer move, compounding GPU
+  cost with JS/CPU reconciliation.
 
 ## Layer 1: do not draw frames that change nothing
 
@@ -63,6 +66,8 @@ No pixel change. GPUIX only.
 
 - `GlassBadge`: drive the flow with native motion, or default `speed` to 0.
 - Cursor light: refresh only when the pointer moves past a threshold.
+- Isolate high-frequency state in `examples/liquid-glass.tsx` (avoid top-level
+  full-tree re-renders on slider drags) so JS/CPU work does not mask GPU gains.
 - Confirm a still page requests no frames (count frames in a test).
 
 ## Layer 2: one backdrop snapshot per group
@@ -81,10 +86,13 @@ No pixel change. zed, wgpu and Metal.
 - **Only the mip levels used.** The CPU knows the deepest LOD a batch samples
   (`frost_blur`, mirror reach, `unit`). Build that many levels, usually 3–5,
   not 8–10.
-- **Later: a container API** in the spirit of SwiftUI's `GlassEffectContainer`
-  and liquid_glass_widgets' `GlassBackdropGroup`: glass in one container shares
-  one backdrop and does not see each other. This also removes nesting chains
-  (a button on a card) and is the prerequisite for real merging.
+- **Container API (`GlassEffectContainer` / `GlassBackdropGroup`).** Real UIs
+  nest glass controls inside glass parents (sliders, inputs, and buttons inside
+  `GlassCard`; switches inside a `GlassLayer` toolbar; `GlassLens` inside
+  `GlassTabs`). Automatic overlap detection alone still triggers per-child
+  snapshots for these nested elements. Glass inside one container shares a
+  single backdrop and does not refract sibling glass, eliminating nesting
+  chains and serving as the prerequisite for real merging.
 
 Typical chrome should then cost about two copies per frame instead of one per
 glass.
@@ -119,22 +127,38 @@ Little or no pixel change. zed.
 
 ## After performance: look and motion
 
+### Material and component defaults
+
+- Re-tune or soften the multi-band `inner_shading` darkening in
+  `liquid_glass.wgsl` that creates a muddy dark frame around large cards, and
+  apply `tint_alpha` consistently in the `BEND_RADIAL` path.
+- Lower overly opaque component defaults (`GlassBadge` `tint = 0.82`,
+  `GlassInput`) so controls read as translucent glass rather than white pills.
 - Dispersion masked by `x·y/(hx·hy)`, so fringes appear at corners only
   (AndroidLiquidGlass).
 - A closed-form rim light lobe in place of the 18-tap mirror
   (liquid_glass_widgets).
-- Counter-transform the backdrop UVs when glass scales or rotates, so the shape
-  squashes and the content stays (AndroidLiquidGlass `InverseLayerScope`).
-- Springs: separate X and Y press springs (damping 0.6 / 0.7, stiffness 250);
-  spring-smoothed velocity → `sx /= 1 − clamp(0.75v, ±0.2)`,
-  `sy *= 1 − clamp(0.25v, ±0.2)`; `tanh` rubber band; leading and trailing edge
-  springs for indicators.
-- Normal-weighted smooth-min of the two nearest shapes, so parallel edges do
-  not bulge.
-- Real non-rigid deformation, which none of the three has: feed spring output
-  into SDF parameters (per-edge offsets, smooth union with droplets) instead of
-  a transform. Cache the geometry (normal, rim progress, coverage) in a texture
-  and rebuild it only while it animates.
+
+### Dynamic deformation (two tiers)
+
+- **Tier 1 (elastic squash-and-stretch + live cohesion).**
+  - Counter-transform the backdrop UVs when glass scales or rotates, so the
+    shape squashes while the underlying content stays still
+    (AndroidLiquidGlass `InverseLayerScope`).
+  - Springs: separate X and Y press springs (damping 0.6 / 0.7, stiffness 250);
+    spring-smoothed velocity → `sx /= 1 − clamp(0.75v, ±0.2)`,
+    `sy *= 1 − clamp(0.25v, ±0.2)`; `tanh` rubber band; leading and trailing
+    edge springs for indicators.
+  - Normal-weighted smooth-min of the two nearest shapes, so parallel edges do
+    not bulge.
+  - Wire `Interactive Preview Lens` in `examples/liquid-glass.tsx` as a
+    genuinely draggable lens with `cohesionGroup` enabled to exercise
+    `melt_sdf` metaball bridging live.
+- **Tier 2 (true non-rigid SDF deformation).**
+  - Feed spring output and local cursor pull directly into SDF parameters
+    (per-edge offsets, smooth union with droplets) instead of an affine
+    transform. Cache the geometry (normal, rim progress, coverage) in a texture
+    and rebuild it only while it animates.
 
 ## Not doing
 
@@ -147,8 +171,12 @@ Little or no pixel change. zed.
 ## Verification
 
 1. **Baseline first.** On `examples/liquid-glass.tsx` (about 20 glass
-   elements), split frame time with wgpu timestamp queries and a Metal frame
-   capture: pass breaks, mips, glass fragments. Record it here.
+   elements), record both idle and slider-drag measurements:
+   - GPU timings via wgpu timestamp queries and a Metal frame capture (pass
+     breaks, mips, glass fragments) and snapshot count per frame (including
+     nested controls).
+   - CPU/JS draw time (e.g. `debugFrameOverlay: 'full'`).
+   Record the baseline here.
 2. Re-measure after each layer.
 3. Layers 1, 2 and 4: the native offscreen PNG baseline
    (`glass_motion_and_opaque_fallback_render_offscreen`) must match, or differ
