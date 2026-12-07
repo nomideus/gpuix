@@ -105,6 +105,9 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
         onMouseDown={() => {
           if (!disabled) setPressed(true)
         }}
+        // Down + move on one node arms pointer capture, so the release still
+        // arrives after the pointer leaves the switch.
+        onMouseMove={() => {}}
         onMouseUp={() => setPressed(false)}
         style={{
           position: "relative",
@@ -132,18 +135,20 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
             pointerEvents: "none",
           }}
         >
+          {/* Not interactive: a hitbox on the knob would hide the press from the
+              switch underneath. The switch drives `pressed` instead. */}
           <GlassLayer
-            {...GLASS_OPTICS_PRESETS.knob}
+            defaults={{ ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 }}
             variant="lens"
             bendMode="bezel"
             pressed={pressed}
             disabled={disabled}
-            interactive={!disabled}
-            shadowOpacity={0.16}
+            interactive={false}
             style={{
               width: metrics.knobWidth,
               height: metrics.knobHeight,
               borderRadius: GLASS_RADII.thumb,
+              pointerEvents: "none",
             }}
           />
         </motion.div>

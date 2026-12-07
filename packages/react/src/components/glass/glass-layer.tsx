@@ -7,6 +7,11 @@ export type GlassLayerVariant = "clear" | "tinted" | "card" | "pill" | "lens"
 
 export interface GlassLayerProps extends GlassProps {
   variant?: GlassLayerVariant
+  /**
+   * Optics below `optics` and the explicit props. Components put their preset
+   * here so a caller's `optics={{ refract: 50 }}` still wins over it.
+   */
+  defaults?: Partial<GlassProps>
   children?: ReactNode
 }
 
@@ -29,51 +34,42 @@ function variantDefaults(variant: GlassLayerVariant): {
   }
 }
 
+/** Drops `undefined`, so an unset prop never hides a preset or `optics` value. */
+function defined<T extends object>(props: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(props).filter(([, value]) => value !== undefined)
+  ) as Partial<T>
+}
+
 export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
   function GlassLayer(
-    {
-      variant = "clear",
-      material,
-      bendMode,
-      optics,
-      style,
-      surfaceColor,
-      tintColor,
-      tintAlpha,
-      borderColor,
-      outlineColor,
-      children,
-      ...rest
-    },
+    { variant = "clear", defaults, optics, style, children, ...explicit },
     ref
   ): ReactElement {
     const { surface } = useGlassTheme()
-    const { preset, radius } = variantDefaults(variant)
-    const resolvedMaterial = material ?? preset.material ?? "clear"
-    const defaultTint =
-      resolvedMaterial === "tinted" ? surface.tintColor : surface.clearTintColor
-    const defaultTintAlpha =
-      variant === "clear" && resolvedMaterial === "tinted"
-        ? (GLASS_OPTICS_PRESETS.tinted.tintAlpha ?? 0.24)
-        : (preset.tintAlpha ?? (resolvedMaterial === "tinted" ? 0.24 : 0.06))
-
-    const mergedStyle: StyleDesc = {
-      borderRadius: radius,
-      ...style,
-    }
+    const own = defined(explicit)
+    const material =
+      own.material ?? defaults?.material ?? variantDefaults(variant).preset.material ?? "clear"
+    // A clear variant switched to the tinted material takes the tinted preset,
+    // so its tint stays translucent instead of inheriting the clear 0.06.
+    const { preset, radius } = variantDefaults(
+      variant === "clear" && material === "tinted" ? "tinted" : variant
+    )
+    // Lowest to highest: variant preset, component defaults, `optics`, explicit props.
+    const resolved: GlassProps = { ...preset, ...defaults, ...optics, ...own }
 
     const hostProps: GlassProps & { ref?: typeof ref } = {
-      ...preset,
-      material: resolvedMaterial,
-      bendMode: bendMode ?? preset.bendMode ?? "edge",
-      surfaceColor: surfaceColor ?? optics?.surfaceColor ?? surface.surfaceColor,
-      tintColor: tintColor ?? optics?.tintColor ?? defaultTint,
-      tintAlpha: tintAlpha ?? optics?.tintAlpha ?? defaultTintAlpha,
-      borderColor: borderColor ?? optics?.borderColor ?? surface.borderColor,
-      outlineColor: outlineColor ?? optics?.outlineColor ?? surface.outlineColor,
-      optics,
-      ...rest,
-      style: mergedStyle,
+      ...resolved,
+      material,
+      bendMode: resolved.bendMode ?? "edge",
+      surfaceColor: resolved.surfaceColor ?? surface.surfaceColor,
+      tintColor:
+        resolved.tintColor ??
+        (material === "tinted" ? surface.tintColor : surface.clearTintColor),
+      tintAlpha: resolved.tintAlpha ?? (material === "tinted" ? 0.24 : 0.06),
+      borderColor: resolved.borderColor ?? surface.borderColor,
+      outlineColor: resolved.outlineColor ?? surface.outlineColor,
+      style: { borderRadius: radius, ...style } satisfies StyleDesc,
       ref,
     }
 

@@ -263,6 +263,32 @@ function createMockGlassHarness(): MockHarness {
 }
 
 describe("Liquid Glass (@gpuix/react)", () => {
+  it("lets optics override component presets, and explicit props override optics", () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(
+        <div>
+          <GlassLayer optics={{ refract: 50, shadowOpacity: 0.4 }} shadowOpacity={0.3} />
+          <GlassButton optics={{ refract: 51, tintAlpha: 0.3 }}>Go</GlassButton>
+          <GlassCard optics={{ blur: 4, frost: 0.5 }}>Card</GlassCard>
+        </div>
+      )
+      const [layer, button, card] = h.findByType("glass")
+      // The clear preset sets refract 37 and shadowOpacity 0.14.
+      expect(layer!.props.refract).toBe(50)
+      expect(layer!.props.shadowOpacity).toBe(0.3)
+      // The button preset sets refract 37 and the clear variant tintAlpha 0.08.
+      expect(button!.props.refract).toBe(51)
+      expect(button!.props.tintAlpha).toBe(0.3)
+      expect(button!.props.interactive).toBe(true)
+      // The card preset sets blur 18 and frost 0.12.
+      expect(card!.props.blur).toBe(4)
+      expect(card!.props.frost).toBe(0.5)
+    } finally {
+      h.unmount()
+    }
+  })
+
   it("forwards intrinsic <glass> props, nested optics, styles, and events", () => {
     const h = createMockGlassHarness()
     const clicks: number[] = []
@@ -383,7 +409,11 @@ describe("Liquid Glass (@gpuix/react)", () => {
 
       h.emit(buttons[0]!.id, "click")
       h.emit(buttons[0]!.id, "keyDown", { key: "Enter" })
+      // Like a DOM button: a held Enter does not repeat, and Space clicks on release.
+      h.emit(buttons[0]!.id, "keyDown", { key: "Enter", isHeld: true })
       h.emit(buttons[0]!.id, "keyDown", { key: "space" })
+      expect(onClick).toHaveBeenCalledTimes(2)
+      h.emit(buttons[0]!.id, "keyUp", { key: "space" })
       expect(onClick).toHaveBeenCalledTimes(3)
 
       h.emit(buttons[1]!.id, "click")
@@ -619,6 +649,43 @@ describe("Liquid Glass (@gpuix/react)", () => {
 const describeNative = hasNativeTestRenderer ? describe : describe.skip
 
 describeNative("Liquid Glass native GPUI integration", () => {
+  it("toggles a switch and drags a slider from the glass knob itself", () => {
+    const { render, renderer, unmount } = createTestRoot({ width: 480, height: 200 })
+    try {
+      const switches: boolean[] = []
+      const values: number[] = []
+      render(
+        <div style={{ display: "flex", flexDirection: "column", gap: 24, padding: 24 }}>
+          <GlassSwitch onCheckedChange={(checked) => switches.push(checked)} />
+          <GlassRangeSlider
+            defaultValue={0}
+            style={{ width: 236 }}
+            onValueChange={(value) => values.push(value)}
+          />
+        </div>
+      )
+      const [knob, thumb] = renderer.findByType("glass")
+      const knobBounds = renderer.getElementBounds(knob!.id)!
+      const thumbBounds = renderer.getElementBounds(thumb!.id)!
+
+      // The press lands on the knob, which covers half the switch.
+      renderer.nativeSimulateClick(
+        knobBounds.x + knobBounds.width / 2,
+        knobBounds.y + knobBounds.height / 2
+      )
+      expect(switches).toEqual([true])
+
+      // Grab the thumb and drag it to the far end of the track.
+      const y = thumbBounds.y + thumbBounds.height / 2
+      renderer.nativeSimulateMouseDown(thumbBounds.x + thumbBounds.width / 2, y)
+      renderer.nativeSimulateMouseMove(thumbBounds.x + 400, y, 0)
+      renderer.nativeSimulateMouseUp(thumbBounds.x + 400, y)
+      expect(values.at(-1)).toBe(100)
+    } finally {
+      unmount()
+    }
+  })
+
   it("lays out and paints <glass> buttons and cards in TestGpuixRenderer", () => {
     const { render, renderer, unmount } = createTestRoot({ width: 480, height: 320 })
     try {

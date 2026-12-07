@@ -378,4 +378,5 @@ render(<App />, {
   title: "Liquid Glass — GPUIX",
   width: 960,
   height: 680,
+  focus: process.env.GPUIX_BACKGROUND !== "1",
 })

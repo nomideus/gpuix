@@ -25,8 +25,6 @@ export const GlassCard = forwardRef<PublicInstance, GlassCardProps>(
       elevation = "medium",
       material = "clear",
       bendMode = "radial",
-      frost,
-      blur,
       style,
       children,
       ...rest
@@ -49,16 +47,11 @@ export const GlassCard = forwardRef<PublicInstance, GlassCardProps>(
     return (
       <GlassLayer
         ref={ref}
-        {...GLASS_OPTICS_PRESETS.card}
-        shadowOpacity={shadow.shadowOpacity}
-        shadowSoftness={shadow.shadowSoftness}
-        shadowOffset={shadow.shadowOffset}
+        defaults={{ ...GLASS_OPTICS_PRESETS.card, ...shadow }}
         {...rest}
         variant="card"
         material={material}
         bendMode={bendMode}
-        frost={frost ?? GLASS_OPTICS_PRESETS.card.frost}
-        blur={blur ?? GLASS_OPTICS_PRESETS.card.blur}
         style={cardStyle}
       >
         {children}

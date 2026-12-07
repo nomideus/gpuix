@@ -107,12 +107,12 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
         }}
       >
         <GlassLayer
-          {...GLASS_OPTICS_PRESETS.dialog}
+          defaults={GLASS_OPTICS_PRESETS.dialog}
           variant="card"
           material="clear"
           bendMode="radial"
-          frost={frost ?? GLASS_OPTICS_PRESETS.dialog.frost}
-          blur={blur ?? GLASS_OPTICS_PRESETS.dialog.blur}
+          frost={frost}
+          blur={blur}
           optics={optics}
           style={{
             display: "flex",

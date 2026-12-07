@@ -5591,6 +5591,7 @@ pub(crate) fn build_element(
                 props: element.custom_props(),
                 glass_registry: ctx.glass_registry.clone(),
                 paint_reporter: paint_reporter(id, element.events(), ctx),
+                now: ctx.now,
             };
             ctx.custom_registry
                 .render(custom_type, element.custom_props(), render_ctx, window, cx)

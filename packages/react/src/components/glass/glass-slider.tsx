@@ -226,17 +226,20 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
             pointerEvents: "none",
           }}
         >
+          {/* Not interactive: a hitbox on the thumb would hide the press from the
+              slider underneath. The slider drives `pressed` instead. */}
           <GlassLayer
-            {...GLASS_OPTICS_PRESETS.thumb}
+            defaults={GLASS_OPTICS_PRESETS.thumb}
             variant="lens"
             bendMode="bezel"
             pressed={dragging}
             disabled={disabled}
-            interactive={!disabled}
+            interactive={false}
             style={{
               width: THUMB_WIDTH,
               height: THUMB_HEIGHT,
               borderRadius: GLASS_RADII.thumb,
+              pointerEvents: "none",
             }}
           />
         </div>

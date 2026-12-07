@@ -722,7 +722,7 @@ fn build_liquid_glass_primitive(
     config: &GlassConfig,
     anim: &GlassAnimState,
     registry: &SharedGlassRegistry,
-) -> gpui::LiquidGlass {
+) -> (gpui::LiquidGlass, bool) {
     let base_w = f32::from(bounds_css.size.width).max(1.0);
     let base_h = f32::from(bounds_css.size.height).max(1.0);
     let (swell_x, swell_y) = pressed_lens(anim.press_spring.value, config.press_scale);
@@ -774,6 +774,9 @@ fn build_liquid_glass_primitive(
         + field_corners_css.bottom_left)
         * 0.25;
 
+    // Neighbours painted earlier this frame read this lens from the previous frame.
+    // When it moved, they need one more frame to see where it settled.
+    let mut neighbours_stale = false;
     let (near_count, near_box, near_shape, max_bridge_px) =
         if let Some(group) = config.effective_cohesion_group() {
             let res = select_cohesion_neighbors(
@@ -784,7 +787,13 @@ fn build_liquid_glass_primitive(
                 unit_css,
                 registry,
             );
-            registry.borrow_mut().curr_frame.push(GlassPaintedEntry {
+            let mut state = registry.borrow_mut();
+            neighbours_stale = state
+                .prev_frame
+                .iter()
+                .find(|entry| entry.id == id)
+                .is_none_or(|entry| entry.body_bounds_css != body_bounds_css);
+            state.curr_frame.push(GlassPaintedEntry {
                 id,
                 group: group.to_string(),
                 body_bounds_css,
@@ -799,7 +808,7 @@ fn build_liquid_glass_primitive(
 
     let is_clear = config.material == GlassMaterial::Clear;
     let textured = is_clear;
-    let strength = (config.strength * opacity).clamp(0.0, 2.0);
+    let strength = config.strength.clamp(0.0, 2.0);
     let clear_factor = if textured { 1.0 } else { 0.0 };
 
     let mut flags = 0u32;
@@ -952,7 +961,7 @@ fn build_liquid_glass_primitive(
         ),
     };
 
-    gpui::LiquidGlass {
+    let primitive = gpui::LiquidGlass {
         order: 0,
         bend_mode: config.bend_mode.as_u32(),
         flags,
@@ -1031,13 +1040,17 @@ fn build_liquid_glass_primitive(
         pointer_light,
         near_box,
         near_shape,
-    }
+        opacity: opacity.clamp(0.0, 1.0),
+        ..Default::default()
+    };
+    (primitive, neighbours_stale)
 }
 
 // ── Custom GPUI Element Wrapper ──────────────────────────────────────
 
 struct LiquidGlassElement {
     id: u64,
+    now: web_time::Instant,
     config: GlassConfig,
     style: Option<crate::style::StyleDesc>,
     anim_state: Rc<RefCell<GlassAnimState>>,
@@ -1097,7 +1110,7 @@ impl gpui::Element for LiquidGlassElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        let now = web_time::Instant::now();
+        let now = self.now;
         let (moving, primitive) = {
             let mut anim = self.anim_state.borrow_mut();
             anim.last_bounds_css = Some(bounds);
@@ -1108,7 +1121,7 @@ impl gpui::Element for LiquidGlassElement {
                 .and_then(|s| s.opacity)
                 .map(|v| v as f32)
                 .unwrap_or(1.0);
-            let primitive = build_liquid_glass_primitive(
+            let (primitive, neighbours_stale) = build_liquid_glass_primitive(
                 self.id,
                 bounds,
                 window.viewport_size(),
@@ -1119,7 +1132,7 @@ impl gpui::Element for LiquidGlassElement {
                 &anim,
                 &self.registry,
             );
-            (moving, primitive)
+            (moving || neighbours_stale, primitive)
         };
 
         if moving {
@@ -1167,6 +1180,8 @@ impl gpui::Element for LiquidGlassElement {
 pub struct GlassElement {
     id: u64,
     raw_props: HashMap<String, serde_json::Value>,
+    /// Parsed from `raw_props` when a prop changes, not on every frame.
+    config: GlassConfig,
     anim_state: Rc<RefCell<GlassAnimState>>,
 }
 
@@ -1175,6 +1190,7 @@ impl GlassElement {
         Self {
             id,
             raw_props: HashMap::new(),
+            config: GlassConfig::default(),
             anim_state: Rc::new(RefCell::new(GlassAnimState {
                 press_spring: SpringState::new(0.0),
                 hover_x_spring: SpringState::new(0.0),
@@ -1194,10 +1210,10 @@ impl CustomElement for GlassElement {
         _window: &mut Window,
         _cx: &mut gpui::Context<GpuixView>,
     ) -> gpui::AnyElement {
-        let config = GlassConfig::from_raw_props(&self.raw_props);
+        let config = self.config.clone();
         let style_owned = ctx.style.cloned();
 
-        let mut el = gpui::div().id(ElementId::Name(format!("glass-{}", self.id).into()));
+        let mut el = gpui::div().id(ElementId::Name(format!("__gpuix_glass_{}", self.id).into()));
         if let Some(style) = ctx.style {
             // Leave background and shadow to the optical Liquid Glass shader so a
             // caller-supplied border/layout style never paints an opaque slab behind
@@ -1208,7 +1224,8 @@ impl CustomElement for GlassElement {
             inner_style.box_shadow = None;
             el = apply_interactive_styles(el, &inner_style);
 
-            if crate::style::should_occlude(style) || config.interactive {
+            let pointer_events_none = style.pointer_events.as_deref() == Some("none");
+            if crate::style::should_occlude(style) || (config.interactive && !pointer_events_none) {
                 el = if style.pointer_events.as_deref() == Some("auto") {
                     el.occlude()
                 } else {
@@ -1253,6 +1270,7 @@ impl CustomElement for GlassElement {
 
         LiquidGlassElement {
             id: self.id,
+            now: ctx.now,
             config,
             style: style_owned,
             anim_state: self.anim_state.clone(),
@@ -1268,6 +1286,7 @@ impl CustomElement for GlassElement {
         } else {
             self.raw_props.insert(key.to_string(), value);
         }
+        self.config = GlassConfig::from_raw_props(&self.raw_props);
     }
 
     fn supported_props(&self) -> &'static [&'static str] {
@@ -1591,7 +1610,7 @@ mod tests {
             size: gpui::size(gpui::px(108.0), gpui::px(40.0)),
         };
         let anim = GlassAnimState::default();
-        let prim = build_liquid_glass_primitive(
+        let (prim, neighbours_stale) = build_liquid_glass_primitive(
             1,
             bounds,
             gpui::size(gpui::px(800.0), gpui::px(600.0)),
@@ -1605,6 +1624,10 @@ mod tests {
         assert_eq!(prim.bend_mode, gpui::LiquidGlass::BEND_BEZEL);
         assert_ne!(prim.flags & gpui::LiquidGlass::FLAG_TEXTURED, 0);
         assert_eq!(prim.near_count, 1);
+        assert!(
+            neighbours_stale,
+            "a lens seen for the first time needs one more frame"
+        );
         assert!(prim.bounds.size.width.0 > prim.body_bounds.size.width.0);
         assert!(prim.metrics[0] > 0.0);
         assert!((prim.refraction_b[3] * (40.0 / 120.0) - 12.0).abs() < 1e-3);

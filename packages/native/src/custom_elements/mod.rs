@@ -62,6 +62,8 @@ pub struct CustomRenderContext<'a> {
     pub(crate) glass_registry: glass::SharedGlassRegistry,
     /// Paint-driven layout reporter (`onLayout`), when subscribed.
     pub(crate) paint_reporter: Option<crate::automation::PaintReporter>,
+    /// Frame time from the automation clock, so `clock.pause` freezes element motion.
+    pub(crate) now: web_time::Instant,
 }
 
 impl CustomRenderContext<'_> {

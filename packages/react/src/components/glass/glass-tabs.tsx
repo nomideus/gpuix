@@ -213,9 +213,7 @@ export function GlassTabList({
   return (
     <GlassLayer
       variant="tinted"
-      tintAlpha={0.18}
-      blur={14}
-      frost={0.14}
+      defaults={{ tintAlpha: 0.18, blur: 14, frost: 0.14 }}
       {...rest}
       role="tablist"
       onLayout={handleLayout}
@@ -253,7 +251,7 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
       }}
     >
       <GlassLayer
-        {...GLASS_OPTICS_PRESETS.lens}
+        defaults={GLASS_OPTICS_PRESETS.lens}
         {...rest}
         variant="lens"
         bendMode="bezel"
