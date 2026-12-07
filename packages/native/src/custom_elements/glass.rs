@@ -1266,7 +1266,18 @@ impl gpui::Element for LiquidGlassElement {
 
 fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::PaintQuad {
     let [r, g, b, _] = primitive.surface_color;
+    // The glass draws its outline on top of its rim. A light theme relies on that dark
+    // outline: its white border alone is invisible on a near-white surface.
     let [border_r, border_g, border_b, border_alpha] = primitive.border_color;
+    let [outline_r, outline_g, outline_b, outline_alpha] = primitive.outline_color;
+    let alpha = outline_alpha + border_alpha * (1.0 - outline_alpha);
+    let over = |outline: f32, border: f32| {
+        if alpha > 0.0 {
+            (outline * outline_alpha + border * border_alpha * (1.0 - outline_alpha)) / alpha
+        } else {
+            0.0
+        }
+    };
     gpui::fill(
         primitive
             .body_bounds
@@ -1286,10 +1297,10 @@ fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::
     // metrics[2] is design units per logical pixel.
     .border_widths(gpui::px(primitive.lighting_b[3] / primitive.metrics[2]))
     .border_color(gpui::Rgba {
-        r: border_r,
-        g: border_g,
-        b: border_b,
-        a: border_alpha * primitive.opacity,
+        r: over(outline_r, border_r),
+        g: over(outline_g, border_g),
+        b: over(outline_b, border_b),
+        a: alpha * primitive.opacity,
     })
 }
 
@@ -1803,6 +1814,7 @@ mod tests {
             "opaque-dark",
             "opaque-dark-no-border",
             "opaque-dark-faded",
+            "opaque-light",
         ]
         .iter()
         .enumerate()
@@ -1826,11 +1838,18 @@ mod tests {
                 config.reduced_motion = false;
                 config.motion_position = Some([0.0, 0.0]);
             }
-            if index >= 6 {
+            if (6..9).contains(&index) {
                 // Match the dark tab list and selected lens: both use #0f172a.
                 config.surface_color = [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 1.0];
                 config.border_color = Some([1.0, 1.0, 1.0, 0.24]);
                 config.border_width = Some(if index == 7 { 0.0 } else { 1.0 });
+            }
+            if index == 9 {
+                // The light tokens: a white border is invisible on #f7f9fc, the
+                // dark outline is what separates a lens from its tab list.
+                config.surface_color = [247.0 / 255.0, 249.0 / 255.0, 252.0 / 255.0, 1.0];
+                config.border_color = Some([1.0, 1.0, 1.0, 0.45]);
+                config.outline_color = Some([15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.09]);
             }
             anim.step(
                 &config,
@@ -1844,7 +1863,9 @@ mod tests {
                         size(ScaledPixels(12.0), ScaledPixels(180.0)),
                     ),
                     content_mask: mask,
-                    background: gpui::rgb(if index >= 6 {
+                    background: gpui::rgb(if index == 9 {
+                        0xf7f9fc
+                    } else if index >= 6 {
                         0x0f172a
                     } else if col % 2 == 0 {
                         0xe9c46a
@@ -1937,6 +1958,12 @@ mod tests {
         assert!(
             rendered[8][edge] > rendered[7][edge] && rendered[8][edge] < rendered[6][edge],
             "the opaque border must still respect element opacity"
+        );
+        assert_eq!(&rendered[9][inside..inside + 4], &[247, 249, 252, 255]);
+        assert!(
+            rendered[9][edge] + 12 < 247,
+            "the selected light lens must be visible on a same-colored opaque tab list, got {}",
+            rendered[9][edge]
         );
     }
 

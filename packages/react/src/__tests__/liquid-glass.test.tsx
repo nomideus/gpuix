@@ -361,6 +361,20 @@ describe("Liquid Glass (@gpuix/react)", () => {
     }
   })
 
+  it("does not spring the slider thumb from a guessed width before layout", () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(<GlassRangeSlider defaultValue={50} style={{ flexGrow: 1 }} />)
+      expect(h.findByType("glass")[0]!.props.motionPosition ?? undefined).toBeUndefined()
+      h.emit(h.findByRole("slider")[0]!.id, "layout", { x: 0, width: 600 })
+      const position = h.findByType("glass")[0]!.props.motionPosition
+      expect(position.y).toBe(4)
+      expect(position.x).toBeGreaterThan(200)
+    } finally {
+      h.unmount()
+    }
+  })
+
   it("ignores non-primary slider presses and releases", () => {
     const h = createMockGlassHarness()
     const change = vi.fn()

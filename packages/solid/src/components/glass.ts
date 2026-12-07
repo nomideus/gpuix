@@ -855,10 +855,14 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
       max(),
       step()
     )
-  const width = () => {
-    const styleWidth = props.style?.width
-    return track()?.width ?? (typeof styleWidth === "number" && styleWidth > 0 ? styleWidth : 200)
+  const styleWidth = () => {
+    const width = props.style?.width
+    return typeof width === "number" && width > 0 ? width : undefined
   }
+  const width = () => track()?.width ?? styleWidth() ?? 200
+  // Before the first layout the 200px guess is only a placeholder. Springing from it
+  // would fly the thumb across a wider track once the real width arrives.
+  const widthMeasured = () => track() !== undefined || styleWidth() !== undefined
   const ratio = () => {
     const span = max() > min() ? max() - min() : 1
     return Math.min(1, Math.max(0, (value() - min()) / span))
@@ -966,7 +970,7 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
             defaults: GLASS_OPTICS_PRESETS.thumb,
             variant: "lens",
             bendMode: "bezel",
-            get motionPosition() { return { x: Math.max(0, (width() - THUMB_WIDTH) * ratio()), y: 4 } },
+            get motionPosition() { return widthMeasured() ? { x: Math.max(0, (width() - THUMB_WIDTH) * ratio()), y: 4 } : undefined },
             get pressed() { return dragging() },
             get disabled() { return disabled() },
             interactive: false,

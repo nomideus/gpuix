@@ -25,6 +25,34 @@ import { createRoot } from "../root.js"
 import type { NativeRenderer } from "@gpuix/native/host"
 
 describe("Solid glass host contracts", () => {
+  it("does not spring the slider thumb from a guessed width before layout", () => {
+    const elements = new Map<number, { type: string; props: Record<string, any> }>()
+    const root = createRoot({
+      applyBatch(json: string) {
+        for (const [op, id, key, value] of JSON.parse(json)) {
+          if (op === "createElement") elements.set(id, { type: key, props: {} })
+          if (op === "setCustomProp") elements.get(id)!.props[key] = value
+          if (op === "destroyElement") elements.delete(id)
+        }
+        return []
+      },
+    } as NativeRenderer)
+    try {
+      root.render(() => <GlassRangeSlider defaultValue={50} style={{ flexGrow: 1 }} />)
+      root.flush()
+      const thumb = () => [...elements.values()].find((el) => el.type === "glass")!.props
+      expect(thumb().motionPosition ?? undefined).toBeUndefined()
+      const slider = [...elements].find(([, el]) => el.props.role === "slider")![0]
+      root.dispatch({ elementId: slider, eventType: "layout", x: 0, y: 0, width: 600, height: 32 })
+      root.flush()
+      const position = thumb().motionPosition
+      expect(position.y).toBe(4)
+      expect(position.x).toBeGreaterThan(200)
+    } finally {
+      root.unmount()
+    }
+  })
+
   it("cancels a switch gesture when disabled, even if re-enabled before release", () => {
     for (const distance of [0, 14]) {
       const elements = new Map<number, { type: string; props: Record<string, any> }>()

@@ -133,9 +133,11 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
       [commitValue, currentValue, disabled, max, min, step]
     )
 
-    const knownWidth =
-      trackLayout?.width ??
-      (typeof style?.width === "number" && style.width > 0 ? style.width : 200)
+    const styleWidth = typeof style?.width === "number" && style.width > 0 ? style.width : undefined
+    const knownWidth = trackLayout?.width ?? styleWidth ?? 200
+    // Before the first layout the 200px guess is only a placeholder. Springing from it
+    // would fly the thumb across a wider track once the real width arrives.
+    const widthMeasured = trackLayout !== null || styleWidth !== undefined
     const thumbLeft = Math.max(0, (knownWidth - THUMB_WIDTH) * ratio)
     const fillPct = `${(ratio * 100).toFixed(2)}%` as `${number}%`
 
@@ -205,7 +207,7 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
             defaults={GLASS_OPTICS_PRESETS.thumb}
             variant="lens"
             bendMode="bezel"
-            motionPosition={{ x: thumbLeft, y: 4 }}
+            motionPosition={widthMeasured ? { x: thumbLeft, y: 4 } : undefined}
             pressed={dragging}
             disabled={disabled}
             interactive={false}
