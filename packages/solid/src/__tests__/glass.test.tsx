@@ -105,9 +105,9 @@ describe("Solid glass host contracts", () => {
       expect(clicks).toBe(0)
       const tabs = ids("tab")
       root.dispatch({ elementId: tabs[0]!, eventType: "keyDown", key: "right" })
-      expect(focused).toBe(tabs[2]!)
-      root.dispatch({ elementId: focused!, eventType: "keyDown", key: "right" })
-      expect(focused).toBe(tabs[0]!)
+      expect(renderer.getFocusedElementId!()).toBe(tabs[2]!)
+      root.dispatch({ elementId: renderer.getFocusedElementId!()!, eventType: "keyDown", key: "right" })
+      expect(renderer.getFocusedElementId!()).toBe(tabs[0]!)
       expect(selections).toEqual(["two", "one"])
       const slider = ids("slider")[0]!
       root.dispatch({ elementId: slider, eventType: "layout", x: 100, y: 0, width: 236, height: 32 })

@@ -58,15 +58,23 @@ tabs. Slider dragging starts and ends only with the primary mouse button.
 On Linux, native motion and glass springs follow the XDG Settings portal's
 `org.freedesktop.appearance/reduced-motion` preference, including live changes.
 The preference arrives asynchronously; desktops without this portal key need
-an explicit application setting. `GlassProvider reducedMotion` and the
+an explicit application setting. The system preference (or GPUI's
+`App::set_reduce_motion(true)`) applies to **all** native `motion.div` animations,
+not just glass: targets are applied immediately, including delayed animations
+and `AnimatePresence` exits. Completion is emitted once so exit cleanup runs.
+There is currently no per-animation opt-out from this application-wide setting.
+
+`GlassProvider reducedMotion` and the
 `reducedMotion` prop on a glass layer disable decorative travel, stretch, hover
 and pull. Controls still change value, and press lighting updates immediately.
 Nested providers and per-layer props cannot cancel an ancestor's reduction.
 
 `GlassProvider reducedTransparency` (or the same prop on `GlassLayer`) replaces
 the lens with a rounded, opaque `surfaceColor`, without backdrop sampling,
-refraction, shadow or spring deformation. The surface color's alpha is ignored;
-explicit element/ancestor opacity still applies, for fades and disabled controls.
+refraction or shadow. It does not enable reduced motion: the opaque surface
+keeps the lens's spring position, stretch and pull unless `reducedMotion` is
+also active. The surface color's alpha is ignored; explicit element/ancestor
+opacity still applies, for fades and disabled controls.
 Linux's XDG Settings portal has no standardized reduced-transparency key, so
 applications must expose this setting explicitly. These system integrations
 are Linux-only; no macOS or Windows accessibility support is claimed here.

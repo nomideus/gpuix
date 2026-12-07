@@ -1263,12 +1263,7 @@ impl gpui::Element for LiquidGlassElement {
         }
 
         if self.config.reduced_transparency {
-            window.paint_quad(opaque_glass_quad(
-                bounds,
-                self.style.as_ref(),
-                &self.config,
-                primitive.opacity,
-            ));
+            window.paint_quad(opaque_glass_quad(&primitive, window.scale_factor()));
         } else {
             window.paint_liquid_glass(primitive);
         }
@@ -1278,29 +1273,23 @@ impl gpui::Element for LiquidGlassElement {
 
 // ── CustomElement Adapter ────────────────────────────────────────────
 
-fn opaque_glass_quad(
-    bounds: Bounds<Pixels>,
-    style: Option<&crate::style::StyleDesc>,
-    config: &GlassConfig,
-    opacity: f32,
-) -> gpui::PaintQuad {
-    let [r, g, b, _] = config.surface_color;
+fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::PaintQuad {
+    let [r, g, b, _] = primitive.surface_color;
     gpui::fill(
-        bounds,
+        primitive
+            .body_bounds
+            .map(|value| gpui::px(value.0 / scale_factor)),
         gpui::Rgba {
             r,
             g,
             b,
-            a: opacity,
+            a: primitive.opacity,
         },
     )
     .corner_radii(
-        resolved_corner_radii_css(
-            style,
-            f32::from(bounds.size.width),
-            f32::from(bounds.size.height),
-        )
-        .map(|radius| gpui::px(*radius)),
+        primitive
+            .corner_radii
+            .map(|radius| gpui::px(radius.0 / scale_factor)),
     )
 }
 
@@ -1338,7 +1327,7 @@ impl CustomElement for GlassElement {
         cx: &mut gpui::Context<GpuixView>,
     ) -> gpui::AnyElement {
         let mut config = self.config.clone();
-        config.reduced_motion |= cx.reduce_motion() || config.reduced_transparency;
+        config.reduced_motion |= cx.reduce_motion();
         if config.reduced_motion {
             config.press_scale = 0.0;
             config.pull = 0.0;
@@ -1798,17 +1787,35 @@ mod tests {
         let now = web_time::Instant::now();
         anim.step(&config, now);
         let mut rendered = Vec::new();
-        for (index, name) in ["rest", "travel", "reduced-motion", "opaque"]
-            .iter()
-            .enumerate()
+        for (index, name) in [
+            "rest",
+            "travel",
+            "reduced-motion",
+            "opaque",
+            "opaque-travel",
+            "opaque-reduced-motion",
+        ]
+        .iter()
+        .enumerate()
         {
-            let x = if index == 0 { 60.0 } else { 240.0 };
+            let x = if index == 0 || index >= 4 {
+                60.0
+            } else {
+                240.0
+            };
             let bounds = Bounds::new(point(px(x), px(55.0)), size(px(120.0), px(48.0)));
             if index == 1 {
                 config.motion_position = Some([180.0, 0.0]);
             }
-            if index == 2 {
+            if index == 2 || index == 5 {
                 config.reduced_motion = true;
+            }
+            if index == 3 {
+                config.reduced_transparency = true;
+            }
+            if index == 4 {
+                config.reduced_motion = false;
+                config.motion_position = Some([0.0, 0.0]);
             }
             anim.step(
                 &config,
@@ -1826,10 +1833,21 @@ mod tests {
                     ..Default::default()
                 });
             }
-            if index == 3 {
-                let quad = opaque_glass_quad(bounds, None, &config, 1.0);
+            let (mut primitive, _) = build_liquid_glass_primitive(
+                1,
+                bounds,
+                size(px(480.0), px(180.0)),
+                1.0,
+                1.0,
+                None,
+                &config,
+                &anim,
+                &Default::default(),
+            );
+            if config.reduced_transparency {
+                let quad = opaque_glass_quad(&primitive, 1.0);
                 scene.insert_primitive(Quad {
-                    bounds: bounds.scale(1.0),
+                    bounds: quad.bounds.scale(1.0),
                     content_mask: mask,
                     background: quad.background,
                     corner_radii: quad
@@ -1838,17 +1856,6 @@ mod tests {
                     ..Default::default()
                 });
             } else {
-                let (mut primitive, _) = build_liquid_glass_primitive(
-                    1,
-                    bounds,
-                    size(px(480.0), px(180.0)),
-                    1.0,
-                    1.0,
-                    None,
-                    &config,
-                    &anim,
-                    &Default::default(),
-                );
                 primitive.content_mask = mask;
                 scene.insert_primitive(primitive);
             }
@@ -1871,6 +1878,20 @@ mod tests {
         }
         assert_ne!(rendered[0], rendered[1]);
         assert_ne!(rendered[1], rendered[2]);
+        assert!(
+            rendered[4] != rendered[5],
+            "reducing transparency alone must retain animated travel"
+        );
+        for x in 250..280 {
+            let offset = (80 * 480 + x) * 4;
+            assert!(
+                rendered[4][offset..offset + 4]
+                    .iter()
+                    .zip([26_u8, 51, 77, 255])
+                    .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+                "the opaque surface must travel with the spring rather than snap to the target"
+            );
+        }
         for x in 270..330 {
             let offset = (80 * 480 + x) * 4;
             assert!(
@@ -2055,6 +2076,9 @@ mod tests {
                 scaled.near_box, prim.near_box,
                 "cohesion must stay in design units"
             );
+            let opaque = opaque_glass_quad(&scaled, scale);
+            assert_eq!(opaque.bounds.origin.x, gpui::px(20.0));
+            assert_eq!(opaque.bounds.size.width, gpui::px(108.0));
         }
     }
 
