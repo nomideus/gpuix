@@ -316,6 +316,35 @@ describe("Liquid Glass (@gpuix/react)", () => {
     } finally { h.unmount() }
   })
 
+  it("cancels a switch gesture when disabled, even if re-enabled before release", () => {
+    for (const distance of [0, 14]) {
+      const h = createMockGlassHarness()
+      const changes: boolean[] = []
+      const render = (disabled: boolean) => h.render(
+        <GlassSwitch disabled={disabled} onCheckedChange={(value) => changes.push(value)} />
+      )
+      try {
+        render(false)
+        const id = h.findByRole("switch")[0]!.id
+        h.emit(id, "mouseDown", { button: 0, x: 100 })
+        h.emit(id, "mouseMove", { pressedButton: 0, x: 100 + distance })
+        expect(h.findByType("glass")[0]!.props.pressed).toBe(true)
+        render(true)
+        expect(h.findByType("glass")[0]!.props.pressed).toBe(false)
+        render(false)
+        h.emit(id, "mouseMove", { pressedButton: 0, x: 120 })
+        expect(h.findByType("glass")[0]!.props.motionPosition).toEqual({ x: 2, y: 2 })
+        h.emit(id, "mouseUp", { button: 0, x: 120 })
+        h.emit(id, "click", { button: 0 })
+        expect(changes).toEqual([])
+        h.emit(id, "mouseDown", { button: 0, x: 100 })
+        h.emit(id, "mouseUp", { button: 0, x: 100 })
+        h.emit(id, "click", { button: 0 })
+        expect(changes).toEqual([true])
+      } finally { h.unmount() }
+    }
+  })
+
   it("honors cancelled Enter and Space events", () => {
     const h = createMockGlassHarness()
     const click = vi.fn()

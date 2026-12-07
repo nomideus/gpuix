@@ -697,6 +697,12 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
   const checked = () => (props.checked !== undefined ? props.checked : internal())
   const disabled = () => props.disabled ?? false
   const metrics = () => SWITCH_METRICS[props.size ?? "md"]
+  createRenderEffect(() => {
+    if (!disabled()) return
+    drag.cancel()
+    setPressed(false)
+    setDragLeft(undefined)
+  })
   const commit = (next: boolean) => {
     if (disabled() || next === checked()) return
     if (props.checked === undefined) setInternal(next)

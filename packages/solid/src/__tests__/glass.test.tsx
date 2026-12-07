@@ -25,6 +25,47 @@ import { createRoot } from "../root.js"
 import type { NativeRenderer } from "@gpuix/native/host"
 
 describe("Solid glass host contracts", () => {
+  it("cancels a switch gesture when disabled, even if re-enabled before release", () => {
+    for (const distance of [0, 14]) {
+      const elements = new Map<number, { type: string; props: Record<string, any> }>()
+      const root = createRoot({
+        applyBatch(json: string) {
+          for (const [op, id, key, value] of JSON.parse(json)) {
+            if (op === "createElement") elements.set(id, { type: key, props: {} })
+            if (op === "setCustomProp") elements.get(id)!.props[key] = value
+            if (op === "destroyElement") elements.delete(id)
+          }
+          return []
+        },
+      } as NativeRenderer)
+      const [disabled, setDisabled] = createSignal(false)
+      const changes: boolean[] = []
+      try {
+        root.render(() => <GlassSwitch disabled={disabled()} onCheckedChange={(value) => changes.push(value)} />)
+        const id = [...elements].find(([, el]) => el.props.role === "switch")![0]
+        const lens = () => [...elements.values()].find((el) => el.type === "glass")!.props
+        root.dispatch({ elementId: id, eventType: "mouseDown", button: 0, x: 100 })
+        root.dispatch({ elementId: id, eventType: "mouseMove", pressedButton: 0, x: 100 + distance })
+        root.flush()
+        expect(lens().pressed).toBe(true)
+        setDisabled(true)
+        root.flush()
+        expect(lens().pressed).toBe(false)
+        setDisabled(false)
+        root.dispatch({ elementId: id, eventType: "mouseMove", pressedButton: 0, x: 120 })
+        root.flush()
+        expect(lens().motionPosition).toEqual({ x: 2, y: 2 })
+        root.dispatch({ elementId: id, eventType: "mouseUp", button: 0, x: 120 })
+        root.dispatch({ elementId: id, eventType: "click", button: 0 })
+        expect(changes).toEqual([])
+        root.dispatch({ elementId: id, eventType: "mouseDown", button: 0, x: 100 })
+        root.dispatch({ elementId: id, eventType: "mouseUp", button: 0, x: 100 })
+        root.dispatch({ elementId: id, eventType: "click", button: 0 })
+        expect(changes).toEqual([true])
+      } finally { root.unmount() }
+    }
+  })
+
   it("reactively applies accessibility preferences through nested providers", () => {
     const elements = new Map<number, { type: string; props: Record<string, any> }>()
     const root = createRoot({

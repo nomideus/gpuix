@@ -383,10 +383,17 @@ export class GlassSwitchDrag {
 
   end(): number | undefined {
     const position = this.position
-    this.suppressClick = position !== undefined
+    this.suppressClick ||= position !== undefined
     this.origin = undefined
     this.position = undefined
     return position
+  }
+
+  cancel(): void {
+    // Disabling even before the drag threshold cancels the pending click.
+    this.suppressClick ||= this.origin !== undefined
+    this.origin = undefined
+    this.position = undefined
   }
 
   takeClick(): boolean {

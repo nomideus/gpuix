@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useState } from "react"
+import { forwardRef, useCallback, useLayoutEffect, useState } from "react"
 import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
 import { GlassSwitchDrag, isGlassActivateKey } from "@gpuix/native/glass"
@@ -53,6 +53,12 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
     const [pressed, setPressed] = useState(false)
     const [drag] = useState(() => new GlassSwitchDrag())
     const [dragLeft, setDragLeft] = useState<number | undefined>()
+    useLayoutEffect(() => {
+      if (!disabled) return
+      drag.cancel()
+      setPressed(false)
+      setDragLeft(undefined)
+    }, [disabled, drag])
     const isChecked =
       controlledChecked !== undefined ? controlledChecked : uncontrolledChecked
     const metrics = SWITCH_METRICS[size]

@@ -92,7 +92,9 @@ each axis and compresses the perpendicular axis by at most 5.4%. A faster
 travel increases magnification by up to 0.12 and bezel zoom by up to 0.08.
 Everything follows the automation clock, and settled springs stop scheduling
 frames. The switch supports primary-button dragging, commits at release, and
-suppresses the trailing click so it does not toggle twice.
+suppresses the trailing click so it does not toggle twice. Disabling a switch
+during a press or drag cancels that gesture and restores the checked position;
+re-enabling it before release does not resume the cancelled gesture.
 
 For custom decorative lenses, `motionPosition={{ x, y }}` declares the local
 layout target in logical pixels. Set the element's layout position to that
