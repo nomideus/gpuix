@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -22,7 +23,7 @@ import {
 } from "../floating.js"
 import type { FloatingAlign, FloatingSide, StateStyle } from "../floating.js"
 import { GlassLayer } from "./glass-layer.js"
-import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
+import { GLASS_OPTICS_PRESETS, GLASS_RADII, QUICK, useGlassTempo, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
 export type GlassPopupOpening = "stretch" | "morph" | "grow"
@@ -51,10 +52,22 @@ export interface GlassPopup {
   readonly anchorWidth: number | undefined
   readonly anchorHeight: number | undefined
   readonly anchorRef: React.MutableRefObject<PublicInstance | null>
+  readonly isOpenRef: React.MutableRefObject<boolean>
+  readonly surfaceBounds: React.MutableRefObject<{
+    x: number
+    y: number
+    width: number
+    height: number
+  } | null>
+  readonly pressedInside: React.MutableRefObject<boolean>
+  readonly suppressNextSpaceKeyUp: React.MutableRefObject<boolean>
   readonly triggerPressedWhileOpen: React.MutableRefObject<boolean>
   readonly dismissedByOutsidePress: React.MutableRefObject<boolean>
   setOpen: (open: boolean, restoreFocus?: boolean) => void
   setAnchorSize: (width: number, height: number) => void
+  registerChildPopup: (child: GlassPopup) => () => void
+  containsPoint: (x: number, y: number) => boolean
+  isEventInChildPopup: (event: EventPayload) => boolean
 }
 
 export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
@@ -79,11 +92,20 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
   const [anchorWidth, setAnchorWidth] = useState<number | undefined>(undefined)
   const [anchorHeight, setAnchorHeight] = useState<number | undefined>(undefined)
   const anchorRef = useRef<PublicInstance | null>(null)
+  const isOpenRef = useRef(open)
+  isOpenRef.current = open
+  const surfaceBounds = useRef<{ x: number; y: number; width: number; height: number } | null>(
+    null
+  )
+  const pressedInside = useRef(false)
+  const suppressNextSpaceKeyUp = useRef(false)
   const triggerPressedWhileOpen = useRef(false)
   const dismissedByOutsidePress = useRef(false)
+  const childrenRef = useRef<Set<GlassPopup>>(new Set())
 
   const setOpen = useCallback(
     (nextOpen: boolean, restoreFocus = true) => {
+      isOpenRef.current = nextOpen
       setOpenState(nextOpen)
       if (!nextOpen && restoreFocus && anchorRef.current) {
         renderer?.focusElement?.(anchorRef.current.id)
@@ -95,6 +117,40 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
   const setAnchorSize = useCallback((width: number, height: number) => {
     setAnchorWidth((prev) => (prev !== undefined && Math.abs(prev - width) < 0.5 ? prev : width))
     setAnchorHeight((prev) => (prev !== undefined && Math.abs(prev - height) < 0.5 ? prev : height))
+  }, [])
+
+  const registerChildPopup = useCallback((child: GlassPopup) => {
+    childrenRef.current.add(child)
+    return () => {
+      childrenRef.current.delete(child)
+    }
+  }, [])
+
+  const containsPoint = useCallback((x: number, y: number): boolean => {
+    if (!isOpenRef.current) return false
+    const b = surfaceBounds.current
+    if (b && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) {
+      return true
+    }
+    for (const child of childrenRef.current) {
+      if (child.containsPoint(x, y)) return true
+    }
+    return false
+  }, [])
+
+  const isEventInChildPopup = useCallback((event: EventPayload): boolean => {
+    for (const child of childrenRef.current) {
+      if (child.pressedInside.current) return true
+      if (
+        typeof event.x === "number" &&
+        typeof event.y === "number" &&
+        child.containsPoint(event.x, event.y)
+      ) {
+        return true
+      }
+      if (child.isEventInChildPopup(event)) return true
+    }
+    return false
   }, [])
 
   return useMemo<GlassPopup>(
@@ -109,10 +165,17 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
       anchorWidth,
       anchorHeight,
       anchorRef,
+      isOpenRef,
+      surfaceBounds,
+      pressedInside,
+      suppressNextSpaceKeyUp,
       triggerPressedWhileOpen,
       dismissedByOutsidePress,
       setOpen,
       setAnchorSize,
+      registerChildPopup,
+      containsPoint,
+      isEventInChildPopup,
     }),
     [
       open,
@@ -126,6 +189,9 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
       anchorHeight,
       setOpen,
       setAnchorSize,
+      registerChildPopup,
+      containsPoint,
+      isEventInChildPopup,
     ]
   )
 }
@@ -175,6 +241,7 @@ export interface GlassPopupSurfaceProps
   sideOffset?: number
   alignOffset?: number
   collisionPadding?: number
+  priority?: number
   over?: GlassPopupOver
   tint?: number
   blur?: number
@@ -195,6 +262,7 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
       sideOffset: sideOffsetProp,
       alignOffset = 0,
       collisionPadding = 8,
+      priority = 1,
       over: overProp,
       tint,
       blur,
@@ -204,6 +272,8 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
       style,
       onEscapeKeyDown,
       onMouseDownOutside,
+      onMouseDown,
+      onLayout,
       onKeyDown,
       tabIndex = -1,
       role = "dialog",
@@ -215,6 +285,16 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
     const contextPopup = useContext(GlassPopupContext)
     const popup = popupProp ?? contextPopup
     const { surface } = useGlassTheme()
+
+    useEffect(() => {
+      if (!popup || !popup.open) {
+        if (popup) popup.surfaceBounds.current = null
+        return
+      }
+      return () => {
+        popup.surfaceBounds.current = null
+      }
+    }, [popup, popup?.open])
 
     if (!popup || !popup.open) return null
 
@@ -256,7 +336,7 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
           fit="snap"
           snapMargin={collisionPadding}
           deferred
-          priority={1}
+          priority={priority}
           occlude
           style={{ backgroundColor: "transparent" }}
         >
@@ -266,8 +346,33 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
             role={role}
             tabIndex={tabIndex}
             autoFocus
+            onLayout={(event: EventPayload) => {
+              if (
+                typeof event.x === "number" &&
+                typeof event.y === "number" &&
+                typeof event.width === "number" &&
+                typeof event.height === "number"
+              ) {
+                popup.surfaceBounds.current = {
+                  x: event.x,
+                  y: event.y,
+                  width: event.width,
+                  height: event.height,
+                }
+              }
+              onLayout?.(event)
+            }}
+            onMouseDown={(event: EventPayload) => {
+              popup.pressedInside.current = true
+              queueMicrotask(() => {
+                popup.pressedInside.current = false
+              })
+              onMouseDown?.(event)
+            }}
             onMouseDownOutside={(event: EventPayload) => {
+              if (popup.isEventInChildPopup(event)) return
               onMouseDownOutside?.(event)
+              if ((event as { defaultPrevented?: boolean }).defaultPrevented) return
               popup.dismissedByOutsidePress.current = true
               queueMicrotask(() => {
                 popup.dismissedByOutsidePress.current = false
@@ -331,7 +436,7 @@ export function GlassPopupText({
 }: GlassPopupTextProps): ReactElement {
   const { surface, reducedMotion } = useGlassTheme()
   const resolvedTempo = useGlassTempo(tempo)
-  const durationSec = reducedMotion ? 0 : glassDurationMs(360, 250, resolvedTempo) / 1000
+  const durationSec = reducedMotion ? 0 : glassDurationMs(360, QUICK.swapMs, resolvedTempo) / 1000
 
   return (
     <motion.div

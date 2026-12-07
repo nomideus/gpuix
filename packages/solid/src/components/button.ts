@@ -39,7 +39,9 @@ export function buttonProps(behavior: ButtonBehavior): Record<string, unknown> {
     onKeyDown(event: KeyEvent) {
       behavior.onKeyDown?.(event)
       if (disabled() || event.defaultPrevented) return
-      if (event.key === "enter" && !event.isHeld) behavior.onClick?.(event)
+      if (event.key === "enter" && !event.isHeld) {
+        behavior.onClick?.(event)
+      }
       // Space would otherwise scroll or type; it fires on release.
       if (event.key === "space") event.preventDefault()
     },

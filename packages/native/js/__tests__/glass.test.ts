@@ -3,9 +3,11 @@ import {
   QUICK,
   SWEEP,
   cancelGlassSweep,
+  claimGlassKeyActivation,
   createAccordionController,
   createConfirm,
   createDialogController,
+  createGlassMenuNavigation,
   createToaster,
   glassDurationMs,
   glassGroupDirection,
@@ -132,30 +134,179 @@ describe("@gpuix/native/glass shared primitives", () => {
     t.clear()
   })
 
-  it("respects reducedMotion and sweep host registration in sweepPage", async () => {
-    const change = vi.fn()
-    // Without a mounted GlassSweepHost, sweepPage returns false without calling change.
-    expect(sweepPage({ work: Promise.resolve(), change })).toBe(false)
-    expect(change).not.toHaveBeenCalled()
+  it("treats JSX-like elements as toast titles instead of options and preserves update/promise duration", async () => {
+    const t = createToaster<unknown>({ duration: 5000, maxVisible: 4 })
+    const jsxTitle = {
+      $$typeof: Symbol.for("react.element"),
+      type: "b",
+      props: { children: "Saved" },
+    }
+    const id1 = t(jsxTitle)
+    const id2 = t.success(jsxTitle)
+    const plainId = t({ title: "Hi", type: "warning", duration: 2222 })
+
+    const toasts = t.getToasts()
+    const rec1 = toasts.find((r) => r.id === id1)!
+    const rec2 = toasts.find((r) => r.id === id2)!
+    const recPlain = toasts.find((r) => r.id === plainId)!
+    expect(rec1.title).toBe(jsxTitle)
+    expect(rec1.type).toBe("default")
+    expect(rec2.title).toBe(jsxTitle)
+    expect(rec2.type).toBe("success")
+    expect(recPlain.title).toBe("Hi")
+    expect(recPlain.type).toBe("warning")
+    expect(recPlain.duration).toBe(2222)
+
+    const loadingId = t.loading("Uploading")
+    expect(t.getToasts().find((r) => r.id === loadingId)!.duration).toBe(Number.POSITIVE_INFINITY)
+    t.update(loadingId, { type: "success", title: "Done" })
+    const updated = t.getToasts().find((r) => r.id === loadingId)!
+    expect(updated.title).toBe("Done")
+    expect(updated.type).toBe("success")
+    expect(updated.duration).toBe(5000)
+    t.update(loadingId, { title: "Renamed" })
+    expect(t.getToasts().find((r) => r.id === loadingId)!.title).toBe("Renamed")
+
+    await t.promise(Promise.resolve("ok"), {
+      loading: "Saving",
+      success: () => ({ title: "Saved item", duration: 1234 }),
+      error: "Failed",
+    })
+    expect(t.getToasts()[0]!.duration).toBe(1234)
+    expect(t.getToasts()[0]!.title).toBe("Saved item")
+
+    await expect(
+      t.promise(Promise.reject(new Error("boom")), {
+        loading: "Deleting",
+        success: "Deleted",
+        error: () => ({ title: "Delete error", duration: 2345 }),
+      })
+    ).rejects.toThrow("boom")
+    expect(t.getToasts()[0]!.duration).toBe(2345)
+    expect(t.getToasts()[0]!.title).toBe("Delete error")
+    t.clear()
+  })
+
+  it("shares menu navigation ordering, disabled skipping, submenus, and key activation claims", () => {
+    const nav = createGlassMenuNavigation()
+    const fired: string[] = []
+    const unregA = nav.register({
+      id: 1,
+      isDisabled: () => false,
+      trigger: () => fired.push("a"),
+      openSub: () => fired.push("open-a"),
+      closeSub: () => fired.push("close-a"),
+    })
+    const unregB = nav.register({
+      id: 2,
+      isDisabled: () => true,
+      trigger: () => fired.push("b"),
+    })
+    const unregC = nav.register({
+      id: 3,
+      isDisabled: () => false,
+      trigger: () => fired.push("c"),
+      closeSub: () => fired.push("close-c"),
+    })
+    // Re-registering existing id updates callbacks without moving it to the end.
+    nav.register({
+      id: 1,
+      isDisabled: () => false,
+      trigger: () => fired.push("a2"),
+      openSub: () => fired.push("open-a2"),
+      closeSub: () => fired.push("close-a2"),
+    })
+
+    expect(nav.entries().map((e) => e.id)).toEqual([1, 2, 3])
+    expect(nav.firstEnabled()).toBe(1)
+    expect(nav.lastEnabled()).toBe(3)
+    expect(nav.move(1, 1)).toBe(3)
+    expect(nav.move(3, 1)).toBe(1)
+    expect(nav.move(1, -1)).toBe(3)
+    expect(nav.activate(1)).toBe(true)
+    expect(nav.activate(2)).toBe(false)
+    expect(nav.openSubmenu(1)).toBe(true)
+    expect(nav.openSubmenu(3)).toBe(false)
+    nav.closeOtherSubmenus(3)
+    expect(fired).toEqual(["a2", "open-a2", "close-a2"])
+
+    unregA()
+    unregB()
+    unregC()
+
+    const keyEv = { key: "enter" }
+    expect(claimGlassKeyActivation(keyEv)).toBe(true)
+    expect(claimGlassKeyActivation(keyEv)).toBe(false)
+    expect(claimGlassKeyActivation(null)).toBe(true)
+  })
+
+  it("guarantees sweepPage runs change on success even without host, under reducedMotion, on overlap, or cancelGlassSweep", async () => {
+    const noHostChange = vi.fn()
+    // Without a mounted GlassSweepHost, sweepPage returns false yet still executes change once work resolves.
+    expect(sweepPage({ work: Promise.resolve(), change: noHostChange })).toBe(false)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(noHostChange).toHaveBeenCalledTimes(1)
+
+    const failedNoHostChange = vi.fn()
+    expect(
+      sweepPage({ work: Promise.reject(new Error("fail")), change: failedNoHostChange })
+    ).toBe(false)
+    await new Promise((r) => setTimeout(r, 15))
+    expect(failedNoHostChange).not.toHaveBeenCalled()
 
     const unregister = registerGlassSweepHost()
     try {
-      expect(sweepPage({ reducedMotion: true, work: Promise.resolve(), change })).toBe(false)
-      expect(change).not.toHaveBeenCalled()
+      const reducedChange = vi.fn()
+      expect(
+        sweepPage({ reducedMotion: true, work: Promise.resolve(), change: reducedChange })
+      ).toBe(false)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(reducedChange).toHaveBeenCalledTimes(1)
 
       const coords = sweepFrom({ x: 100, y: 200, width: 80, height: 40 }, "center")
       expect(coords.at).toEqual({ x: 140, y: 220 })
 
+      const primaryChange = vi.fn()
+      const overlapChange = vi.fn()
       const started = sweepPage({
         work: Promise.resolve(),
-        change,
+        change: primaryChange,
         tune: { ...SWEEP, gather: 5, duration: 130 },
       })
       expect(started).toBe(true)
-      // Second overlapping sweep returns false.
-      expect(sweepPage({ work: Promise.resolve(), change })).toBe(false)
+      // Second overlapping sweep returns false yet guarantees its change runs.
+      expect(sweepPage({ work: Promise.resolve(), change: overlapChange })).toBe(false)
       await new Promise((r) => setTimeout(r, 200))
-      expect(change).toHaveBeenCalledTimes(1)
+      expect(primaryChange).toHaveBeenCalledTimes(1)
+      expect(overlapChange).toHaveBeenCalledTimes(1)
+
+      // Cancelling an active gather still executes change once work resolves.
+      const cancelledChange = vi.fn()
+      expect(
+        sweepPage({
+          work: Promise.resolve(),
+          change: cancelledChange,
+          tune: { ...SWEEP, gather: 80, duration: 130 },
+        })
+      ).toBe(true)
+      cancelGlassSweep()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(cancelledChange).toHaveBeenCalledTimes(1)
+
+      // Work rejection skips change even if host fails work.
+      const hostRejectChange = vi.fn()
+      expect(
+        sweepPage({
+          work: Promise.reject(new Error("abort")),
+          change: hostRejectChange,
+          tune: { ...SWEEP, gather: 5, duration: 130 },
+        })
+      ).toBe(true)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(hostRejectChange).not.toHaveBeenCalled()
     } finally {
       cancelGlassSweep()
       unregister()

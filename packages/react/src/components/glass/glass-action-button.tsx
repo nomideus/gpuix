@@ -71,6 +71,8 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
       onClick,
       onKeyDown,
       onKeyUp,
+      tabIndex,
+      role,
       children,
       ...rest
     },
@@ -87,6 +89,8 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
     } | null>(null)
     const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const mountedRef = useRef(true)
+    const pendingRef = useRef(false)
+    const runIdRef = useRef(0)
 
     useEffect(() => {
       mountedRef.current = true
@@ -99,35 +103,43 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
     const [prevResetKey, setPrevResetKey] = useState(resetKey)
     if (resetKey !== undefined && !Object.is(prevResetKey, resetKey)) {
       setPrevResetKey(resetKey)
+      runIdRef.current += 1
+      pendingRef.current = false
+      if (resetTimerRef.current !== undefined) {
+        clearTimeout(resetTimerRef.current)
+        resetTimerRef.current = undefined
+      }
       setState("idle")
     }
-
-    useEffect(() => {
-      if (resetKey === undefined) return
-      if (resetTimerRef.current !== undefined) clearTimeout(resetTimerRef.current)
-    }, [resetKey])
 
     const runAction = useCallback(
       (event: EventPayload) => {
         onClick?.(event)
-        if (disabled || state === "pending") return
-        if (resetTimerRef.current !== undefined) clearTimeout(resetTimerRef.current)
+        if (disabled || pendingRef.current) return
+        if (resetTimerRef.current !== undefined) {
+          clearTimeout(resetTimerRef.current)
+          resetTimerRef.current = undefined
+        }
 
+        const runId = ++runIdRef.current
+        pendingRef.current = true
         let outcome: unknown
         try {
           outcome = onAction()
         } catch (err) {
+          pendingRef.current = false
           setState("error")
           onActionError?.(err)
           return
         }
 
         const settleSuccess = () => {
-          if (!mountedRef.current) return
+          if (!mountedRef.current || runId !== runIdRef.current) return
+          pendingRef.current = false
           setState("success")
           if (resetAfter > 0) {
             resetTimerRef.current = setTimeout(() => {
-              if (mountedRef.current) setState("idle")
+              if (mountedRef.current && runId === runIdRef.current) setState("idle")
             }, resetAfter)
           }
         }
@@ -135,9 +147,9 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
         if (outcome && typeof (outcome as Promise<unknown>).then === "function") {
           setState("pending")
           const work = outcome as Promise<unknown>
-          if (sweep && bounds) {
+          if (sweep) {
             sweepPage({
-              ...sweepFrom(bounds, sweep.from ?? "center"),
+              ...(bounds ? sweepFrom(bounds, sweep.from ?? "center") : { from: sweep.from ?? "center" }),
               colors: sweep.colors,
               work,
               change: sweep.change ?? (() => {}),
@@ -145,7 +157,8 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
             })
           }
           void work.then(settleSuccess, (err) => {
-            if (!mountedRef.current) return
+            if (!mountedRef.current || runId !== runIdRef.current) return
+            pendingRef.current = false
             setState("error")
             onActionError?.(err)
           })
@@ -162,7 +175,6 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
         onClick,
         reducedMotion,
         resetAfter,
-        state,
         sweep,
       ]
     )
@@ -239,13 +251,22 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           typeof event.width === "number" &&
           typeof event.height === "number"
         ) {
-          setWidth(event.width)
-          setBounds({
+          setWidth((prev) => (Math.abs(prev - event.width!) < 0.5 ? prev : event.width!))
+          const nextBounds = {
             x: event.x,
             y: event.y,
             width: event.width,
             height: event.height,
-          })
+          }
+          setBounds((prev) =>
+            prev &&
+            Math.abs(prev.x - nextBounds.x) < 0.5 &&
+            Math.abs(prev.y - nextBounds.y) < 0.5 &&
+            Math.abs(prev.width - nextBounds.width) < 0.5 &&
+            Math.abs(prev.height - nextBounds.height) < 0.5
+              ? prev
+              : nextBounds
+          )
         }
       },
       [onLayout]
@@ -262,39 +283,37 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           paddingRight: merged ? 0 : r * 2 + gap + 8,
         }}
       >
-        <div onLayout={handleLayout} style={{ display: "flex", flexDirection: "row" }}>
-          <GlassLayer
-            ref={ref}
-            defaults={GLASS_OPTICS_PRESETS.button}
-            {...rest}
-            variant={material}
-            material={material}
-            tintColor={tintColor}
-            tintAlpha={tintAlpha}
-            surfaceColor={rest.surfaceColor ?? (isTinted ? tintColor : undefined)}
-            droplets={droplets}
-            interactive={!disabled && state !== "pending"}
-            disabled={disabled}
-            onLayout={handleLayout}
-            {...buttonProps({
-              disabled: disabled || state === "pending",
-              onClick: runAction,
-              onKeyDown,
-              onKeyUp,
-            })}
-            role="button"
-            aria-disabled={disabled || state === "pending" || undefined}
-            tabIndex={disabled ? -1 : 0}
-            style={bodyStyle}
-          >
-            {wrap(activeLabel)}
-            {statusGlyph !== null ? (
-              <text style={{ color: textColor, fontSize: metrics.fontSize, fontWeight: "700" }}>
-                {statusGlyph}
-              </text>
-            ) : null}
-          </GlassLayer>
-        </div>
+        <GlassLayer
+          ref={ref}
+          defaults={GLASS_OPTICS_PRESETS.button}
+          {...rest}
+          variant={material}
+          material={material}
+          tintColor={tintColor}
+          tintAlpha={tintAlpha}
+          surfaceColor={rest.surfaceColor ?? (isTinted ? tintColor : undefined)}
+          droplets={droplets}
+          interactive={!disabled && state !== "pending"}
+          disabled={disabled}
+          onLayout={handleLayout}
+          {...buttonProps({
+            disabled: disabled || state === "pending",
+            onClick: runAction,
+            onKeyDown,
+            onKeyUp,
+          })}
+          role={role ?? "button"}
+          aria-disabled={disabled || state === "pending" || undefined}
+          tabIndex={disabled ? -1 : (tabIndex ?? 0)}
+          style={bodyStyle}
+        >
+          {wrap(activeLabel)}
+          {statusGlyph !== null ? (
+            <text style={{ color: textColor, fontSize: metrics.fontSize, fontWeight: "700" }}>
+              {statusGlyph}
+            </text>
+          ) : null}
+        </GlassLayer>
 
         {!merged ? (
           <div

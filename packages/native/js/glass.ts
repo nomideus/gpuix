@@ -673,6 +673,106 @@ export function nextGlassGroupIndex(
   return -1
 }
 
+const activatedKeyEvents = new WeakSet<object>()
+
+/**
+ * Claim keyboard activation at most once per dispatched key event so stacked
+ * `asChild` handlers (e.g., ButtonGroupItem + Trigger) never invoke `onClick` twice.
+ */
+export function claimGlassKeyActivation(event: unknown): boolean {
+  if (!event || typeof event !== "object") return true
+  if (activatedKeyEvents.has(event)) return false
+  activatedKeyEvents.add(event)
+  return true
+}
+
+// ── Shared Menu & Submenu Navigation ─────────────────────────────────
+
+export interface GlassMenuNavEntry {
+  id: number
+  isDisabled: () => boolean
+  trigger: () => void
+  openSub?: () => void
+  closeSub?: () => void
+}
+
+export interface GlassMenuNavigation {
+  register: (entry: GlassMenuNavEntry) => () => void
+  move: (activeId: number | null, delta: -1 | 1) => number | null
+  firstEnabled: () => number | null
+  lastEnabled: () => number | null
+  activate: (activeId: number | null) => boolean
+  openSubmenu: (activeId: number | null) => boolean
+  closeOtherSubmenus: (exceptId: number | null) => void
+  entries: () => readonly GlassMenuNavEntry[]
+}
+
+export function createGlassMenuNavigation(): GlassMenuNavigation {
+  const items: GlassMenuNavEntry[] = []
+
+  return {
+    register(entry) {
+      const existing = items.find((i) => i.id === entry.id)
+      if (existing) {
+        existing.isDisabled = entry.isDisabled
+        existing.trigger = entry.trigger
+        existing.openSub = entry.openSub
+        existing.closeSub = entry.closeSub
+        return () => {
+          const idx = items.findIndex((i) => i.id === entry.id)
+          if (idx >= 0) items.splice(idx, 1)
+        }
+      }
+      items.push(entry)
+      return () => {
+        const idx = items.findIndex((i) => i.id === entry.id)
+        if (idx >= 0) items.splice(idx, 1)
+      }
+    },
+    move(activeId, delta) {
+      const enabled = items.filter((i) => !i.isDisabled())
+      if (enabled.length === 0) return null
+      const idx = enabled.findIndex((i) => i.id === activeId)
+      const nextIdx =
+        idx < 0
+          ? delta > 0
+            ? 0
+            : enabled.length - 1
+          : (idx + delta + enabled.length) % enabled.length
+      return enabled[nextIdx]?.id ?? null
+    },
+    firstEnabled() {
+      return items.find((i) => !i.isDisabled())?.id ?? null
+    },
+    lastEnabled() {
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (!items[i]!.isDisabled()) return items[i]!.id
+      }
+      return null
+    },
+    activate(activeId) {
+      const target = items.find((i) => i.id === activeId && !i.isDisabled())
+      if (!target) return false
+      target.trigger()
+      return true
+    },
+    openSubmenu(activeId) {
+      const target = items.find((i) => i.id === activeId && !i.isDisabled())
+      if (!target?.openSub) return false
+      target.openSub()
+      return true
+    },
+    closeOtherSubmenus(exceptId) {
+      for (const item of items) {
+        if (item.id !== exceptId) {
+          item.closeSub?.()
+        }
+      }
+    },
+    entries: () => items,
+  }
+}
+
 // ── Accordion Logic & Controller ─────────────────────────────────────
 
 export interface ToggleGlassAccordionOptions {
@@ -1013,22 +1113,60 @@ export interface Toaster<Node = unknown> {
   subscribe: (listener: (toasts: ToastRecord<Node>[]) => void) => () => void
 }
 
+const VALID_TOAST_TYPES = new Set<ToastType>([
+  "default",
+  "success",
+  "info",
+  "warning",
+  "error",
+  "loading",
+])
+
+const TOAST_OPTION_KEYS = [
+  "id",
+  "title",
+  "description",
+  "type",
+  "duration",
+  "priority",
+  "action",
+  "cancel",
+  "dismissible",
+  "onDismiss",
+  "data",
+] as const
+
+function isPlainToastOptions<Node>(value: unknown): value is ToastOptions<Node> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false
+  }
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    return false
+  }
+  if ("$$typeof" in value) {
+    return false
+  }
+  const rec = value as Record<string, unknown>
+  if (
+    "type" in rec &&
+    rec.type !== undefined &&
+    (typeof rec.type !== "string" || !VALID_TOAST_TYPES.has(rec.type as ToastType))
+  ) {
+    return false
+  }
+  if ("id" in rec && rec.id !== undefined && typeof rec.id !== "string") {
+    return false
+  }
+  return TOAST_OPTION_KEYS.some((key) => key in rec)
+}
+
 function normalizeToastOptions<Node>(
   messageOrOptions: Node | ToastOptions<Node>,
   extra?: ToastOptions<Node>
 ): ToastOptions<Node> {
-  if (
-    messageOrOptions !== null &&
-    typeof messageOrOptions === "object" &&
-    !Array.isArray(messageOrOptions) &&
-    ("title" in (messageOrOptions as Record<string, unknown>) ||
-      "description" in (messageOrOptions as Record<string, unknown>) ||
-      "type" in (messageOrOptions as Record<string, unknown>) ||
-      "id" in (messageOrOptions as Record<string, unknown>) ||
-      "action" in (messageOrOptions as Record<string, unknown>) ||
-      "duration" in (messageOrOptions as Record<string, unknown>))
-  ) {
-    return { ...(messageOrOptions as ToastOptions<Node>), ...extra }
+  if (isPlainToastOptions<Node>(messageOrOptions)) {
+    return { ...messageOrOptions, ...extra }
   }
   return { ...extra, title: messageOrOptions as Node }
 }
@@ -1165,7 +1303,11 @@ export function createToaster<Node = unknown>(
   toaster.update = (id, opts) => {
     const existing = records.find((r) => r.id === id)
     if (!existing) return
-    show(existing.title as Node, { ...existing, ...opts, id })
+    const { createdAt: _createdAt, ...existingOpts } = existing
+    const nextPriority =
+      opts.priority ??
+      (opts.type !== undefined && opts.type !== existing.type ? undefined : existing.priority)
+    show({ ...existingOpts, duration: undefined, priority: nextPriority, ...opts, id })
   }
 
   toaster.dismiss = (id, reason = "programmatic") => {
@@ -1190,8 +1332,10 @@ export function createToaster<Node = unknown>(
     messages: ToastPromiseMessages<T, Node>,
     options?: ToastOptions<Node>
   ): Promise<T> => {
+    const { duration: _optDuration, ...loadingBase } = options ?? {}
+    const loadingOpts = normalizeToastOptions(messages.loading)
     const id = show(
-      normalizeToastOptions(messages.loading, { ...options, type: "loading" }),
+      { ...loadingBase, ...loadingOpts, type: "loading" },
       undefined,
       "loading"
     )
@@ -1202,11 +1346,15 @@ export function createToaster<Node = unknown>(
           typeof messages.success === "function"
             ? (messages.success as (d: T) => Node | ToastOptions<Node>)(data)
             : messages.success
+        const resolvedOpts = normalizeToastOptions(resolved)
         show(
-          normalizeToastOptions(resolved, {
-            duration: options?.duration ?? defaultDuration,
-          }),
-          { id },
+          {
+            ...options,
+            duration: resolvedOpts.duration ?? options?.duration ?? defaultDuration,
+            ...resolvedOpts,
+            id,
+          },
+          undefined,
           "success"
         )
         return data
@@ -1216,11 +1364,15 @@ export function createToaster<Node = unknown>(
           typeof messages.error === "function"
             ? (messages.error as (e: unknown) => Node | ToastOptions<Node>)(err)
             : messages.error
+        const resolvedOpts = normalizeToastOptions(resolved)
         show(
-          normalizeToastOptions(resolved, {
-            duration: options?.duration ?? defaultDuration,
-          }),
-          { id },
+          {
+            ...options,
+            duration: resolvedOpts.duration ?? options?.duration ?? defaultDuration,
+            ...resolvedOpts,
+            id,
+          },
+          undefined,
           "error"
         )
         throw err
@@ -1284,7 +1436,7 @@ export interface GlassSweepControlBounds {
 
 export interface GlassSweepOptions {
   work?: Promise<unknown>
-  change: () => unknown
+  change?: () => unknown
   from?: GlassSweepFrom
   colors?: string[] | null
   at?: { x: number; y: number }
@@ -1311,6 +1463,7 @@ export interface GlassSweepState {
 let sweepHosts = 0
 let sweepRunId = 0
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
+let pendingSweepCommit: (() => void) | null = null
 let currentSweep: GlassSweepState = {
   phase: "idle",
   progress: 0,
@@ -1330,6 +1483,28 @@ function emitSweep(): void {
     at: currentSweep.at ? { ...currentSweep.at } : undefined,
   }
   for (const listener of [...sweepListeners]) listener(snapshot)
+}
+
+function resetSweepIdle(): void {
+  sweepRunId++
+  if (sweepTimer !== undefined) {
+    clearTimeout(sweepTimer)
+    sweepTimer = undefined
+  }
+  pendingSweepCommit = null
+  if (
+    currentSweep.phase !== "idle" ||
+    currentSweep.progress !== 0 ||
+    currentSweep.pullProgress !== 0
+  ) {
+    currentSweep = {
+      ...currentSweep,
+      phase: "idle",
+      progress: 0,
+      pullProgress: 0,
+    }
+    emitSweep()
+  }
 }
 
 export function registerGlassSweepHost(): () => void {
@@ -1362,20 +1537,10 @@ export function subscribeGlassSweep(
 }
 
 export function cancelGlassSweep(): void {
-  sweepRunId++
-  if (sweepTimer !== undefined) {
-    clearTimeout(sweepTimer)
-    sweepTimer = undefined
-  }
-  if (currentSweep.phase !== "idle" || currentSweep.progress !== 0 || currentSweep.pullProgress !== 0) {
-    currentSweep = {
-      ...currentSweep,
-      phase: "idle",
-      progress: 0,
-      pullProgress: 0,
-    }
-    emitSweep()
-  }
+  const commit = pendingSweepCommit
+  pendingSweepCommit = null
+  resetSweepIdle()
+  commit?.()
 }
 
 function extractBounds(control: unknown): GlassSweepControlBounds | undefined {
@@ -1388,10 +1553,6 @@ function extractBounds(control: unknown): GlassSweepControlBounds | undefined {
     typeof obj.height === "number"
   ) {
     return { x: obj.x, y: obj.y, width: obj.width, height: obj.height }
-  }
-  if (typeof obj.getBoundingClientRect === "function") {
-    const rect = (obj.getBoundingClientRect as () => GlassSweepControlBounds)()
-    if (rect && typeof rect.width === "number") return rect
   }
   return undefined
 }
@@ -1448,23 +1609,47 @@ export function setGlassSweepPull(progress: number, from?: GlassSweepFrom): void
   emitSweep()
 }
 
-export function pullPage(
-  _slider: unknown,
-  from: GlassSweepFrom = SWEEP.from
-): () => void {
-  currentSweep = { ...currentSweep, from }
-  emitSweep()
-  return () => {
-    setGlassSweepPull(0, from)
-  }
-}
-
-export function warmSweep(_control?: unknown, _from?: GlassSweepFrom): () => void {
-  return () => {}
-}
-
 export function sweepPage(options: GlassSweepOptions): boolean {
+  let changeCalled = false
+  let workDone = !options.work
+  let workFailed = false
+  let commitPending: () => void = () => {}
+
+  const invokeChange = (): unknown => {
+    if (changeCalled) return undefined
+    changeCalled = true
+    if (pendingSweepCommit === commitPending) {
+      pendingSweepCommit = null
+    }
+    return options.change?.()
+  }
+
+  const workObserver = options.work
+    ? options.work.then(
+        () => {
+          workDone = true
+        },
+        () => {
+          workFailed = true
+        }
+      )
+    : null
+
+  commitPending = () => {
+    if (workFailed || changeCalled) return
+    if (workDone) {
+      invokeChange()
+      return
+    }
+    if (workObserver) {
+      void workObserver.then(() => {
+        if (!workFailed) invokeChange()
+      })
+    }
+  }
+
   if (options.reducedMotion || !hasGlassSweepHost() || currentSweep.phase !== "idle") {
+    commitPending()
     return false
   }
 
@@ -1478,6 +1663,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
         : [...DEFAULT_SWEEP_COLORS]
 
   const runId = ++sweepRunId
+  pendingSweepCommit = commitPending
   currentSweep = {
     phase: "gather",
     progress: 0,
@@ -1519,17 +1705,18 @@ export function sweepPage(options: GlassSweepOptions): boolean {
 
         if (!changed && progress >= 0.35) {
           changed = true
+          let result: unknown
           try {
-            const result = options.change()
-            if (result && typeof (result as Promise<unknown>).then === "function") {
-              changeWait = Promise.race([
-                result as Promise<unknown>,
-                new Promise<void>((resolve) => setTimeout(resolve, 200)),
-              ])
-            }
-          } catch {
-            cancelGlassSweep()
-            return
+            result = invokeChange()
+          } catch (err) {
+            resetSweepIdle()
+            throw err
+          }
+          if (result && typeof (result as Promise<unknown>).then === "function") {
+            changeWait = Promise.race([
+              Promise.resolve(result).catch(() => undefined),
+              new Promise<void>((resolve) => setTimeout(resolve, 200)),
+            ])
           }
         }
 
@@ -1547,6 +1734,9 @@ export function sweepPage(options: GlassSweepOptions): boolean {
 
         const finish = () => {
           if (runId !== sweepRunId) return
+          if (pendingSweepCommit === commitPending) {
+            pendingSweepCommit = null
+          }
           currentSweep = {
             ...currentSweep,
             phase: "idle",
@@ -1566,8 +1756,12 @@ export function sweepPage(options: GlassSweepOptions): boolean {
       sweepTimer = setTimeout(tick, 16)
     },
     () => {
+      workFailed = true
       if (runId !== sweepRunId) return
-      cancelGlassSweep()
+      if (pendingSweepCommit === commitPending) {
+        pendingSweepCommit = null
+      }
+      resetSweepIdle()
     }
   )
 

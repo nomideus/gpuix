@@ -4,12 +4,11 @@ import {
   SWEEP,
   cancelGlassSweep,
   getGlassSweepState,
-  pullPage,
   registerGlassSweepHost,
+  setGlassSweepPull,
   subscribeGlassSweep,
   sweepFrom,
   sweepPage,
-  warmSweep,
 } from "@gpuix/native/glass"
 import type {
   GlassSweepControlBounds,
@@ -24,10 +23,9 @@ import { GlassLayer } from "./glass-layer.js"
 export {
   SWEEP,
   cancelGlassSweep,
-  pullPage,
+  setGlassSweepPull,
   sweepFrom,
   sweepPage,
-  warmSweep,
 }
 export type {
   GlassSweepControlBounds,

@@ -3,6 +3,7 @@
 import { forwardRef } from "react"
 import type { ReactElement, ReactNode } from "react"
 import type { EventPayload } from "@gpuix/native"
+import { claimGlassKeyActivation } from "@gpuix/native/glass"
 import type { KeyEvent, Props, PublicInstance, StyleDesc } from "../types/host.js"
 import { renderSlot, resolveStyle, type StateStyle } from "./floating.js"
 
@@ -43,13 +44,23 @@ export function buttonProps({
     onKeyDown: (event: KeyEvent) => {
       onKeyDown?.(event)
       if (disabled || event.defaultPrevented) return
-      if (event.key === "enter" && !event.isHeld) onClick?.(event)
+      if (onClick && event.key === "enter" && !event.isHeld && claimGlassKeyActivation(event)) {
+        onClick(event)
+      }
       // Space would otherwise scroll or type; it fires on release.
       if (event.key === "space") event.preventDefault()
     },
     onKeyUp: (event: KeyEvent) => {
       onKeyUp?.(event)
-      if (!disabled && !event.defaultPrevented && event.key === "space") onClick?.(event)
+      if (
+        onClick &&
+        !disabled &&
+        !event.defaultPrevented &&
+        event.key === "space" &&
+        claimGlassKeyActivation(event)
+      ) {
+        onClick(event)
+      }
     },
   }
 }

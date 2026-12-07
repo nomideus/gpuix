@@ -74,38 +74,50 @@ export const GlassPopoverTrigger = forwardRef<PublicInstance, GlassPopoverTrigge
       setRefs(node, forwardedRef)
     }
 
-    const toggleHandlers: Props = {
-      ...props,
-      "aria-expanded": popup.open,
-      onMouseDown: (event: EventPayload) => {
-        onMouseDown?.(event)
-        popup.triggerPressedWhileOpen.current = popup.open
-      },
-      ...buttonProps({
-        tabIndex: props.tabIndex,
-        onKeyDown,
-        onKeyUp,
-        onClick: (event) => {
-          onClick?.(event)
-          if (popup.dismissedByOutsidePress.current) {
-            popup.dismissedByOutsidePress.current = false
-            return
-          }
-          if (popup.triggerPressedWhileOpen.current) {
-            popup.triggerPressedWhileOpen.current = false
-            popup.setOpen(false)
-            return
-          }
-          popup.setOpen(!popup.open)
-        },
-      }),
+    const handleMouseDown = (event: EventPayload) => {
+      onMouseDown?.(event)
+      popup.triggerPressedWhileOpen.current = popup.open
+    }
+
+    const handleClick = (event: EventPayload) => {
+      onClick?.(event)
+      if (popup.dismissedByOutsidePress.current) {
+        popup.dismissedByOutsidePress.current = false
+        return
+      }
+      if (popup.triggerPressedWhileOpen.current) {
+        popup.triggerPressedWhileOpen.current = false
+        popup.setOpen(false)
+        return
+      }
+      popup.setOpen(!popup.open)
     }
 
     if (asChild) {
-      return renderSlot({ asChild: true, children, props: toggleHandlers, ref, defaultTabIndex: 0 })
+      const triggerProps: Props = {
+        ...props,
+        "aria-expanded": popup.open,
+        onMouseDown: handleMouseDown,
+        ...buttonProps({
+          tabIndex: props.tabIndex,
+          onKeyDown,
+          onKeyUp,
+          onClick: handleClick,
+        }),
+      }
+      return renderSlot({ asChild: true, children, props: triggerProps, ref, defaultTabIndex: 0 })
     }
+
     return (
-      <GlassButton ref={ref} {...toggleHandlers}>
+      <GlassButton
+        ref={ref}
+        {...props}
+        aria-expanded={popup.open}
+        onMouseDown={handleMouseDown}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
+        onClick={handleClick}
+      >
         {children}
       </GlassButton>
     )

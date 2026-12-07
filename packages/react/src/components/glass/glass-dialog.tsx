@@ -39,7 +39,8 @@ import type {
   DialogTriggerProps,
 } from "../dialog.js"
 import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
-import { useControllableState } from "../floating.js"
+import { buttonProps } from "../button.js"
+import { renderSlot, useControllableState } from "../floating.js"
 import { GlassButton } from "./glass-button.js"
 import type { GlassButtonSize } from "./glass-button.js"
 import { GlassLayer } from "./glass-layer.js"
@@ -56,8 +57,10 @@ interface GlassDialogMetaContextValue {
   open: boolean
   alert: boolean
   dismissible: boolean
+  disablePointerDismissal: boolean
   controller?: DialogController
   onDismissAttempt?: (reason: "escape" | "outside-press") => void
+  setPendingReason: (reason?: DialogOpenChangeDetails["reason"]) => void
   setPendingReturnValue: (returnValue?: string) => void
   closeWith: (returnValue?: string) => void
 }
@@ -66,6 +69,8 @@ const GlassDialogMetaContext = createContext<GlassDialogMetaContextValue>({
   open: false,
   alert: false,
   dismissible: true,
+  disablePointerDismissal: false,
+  setPendingReason: () => {},
   setPendingReturnValue: () => {},
   closeWith: () => {},
 })
@@ -118,13 +123,27 @@ export function GlassDialog({
   const [controllerOpen, setControllerOpen] = useState(
     () => controller?.isOpen() ?? defaultOpen
   )
+  const pendingReasonRef = useRef<DialogOpenChangeDetails["reason"] | undefined>(undefined)
   const pendingReturnRef = useRef<string | undefined>(undefined)
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const openPropRef = useRef(openProp)
+  openPropRef.current = openProp
 
   useEffect(() => {
     if (!controller) return
     setControllerOpen(controller.isOpen())
-    return controller.subscribe((next) => {
+    return controller.subscribe((next, details) => {
+      const reason = pendingReasonRef.current ?? details.reason
+      const returnValue = next
+        ? undefined
+        : (pendingReturnRef.current ?? details.returnValue ?? controller.getReturnValue())
+      pendingReasonRef.current = undefined
+      pendingReturnRef.current = undefined
       setControllerOpen(next)
+      if (openPropRef.current === undefined) {
+        onOpenChangeRef.current?.(next, { reason, returnValue })
+      }
     })
   }, [controller])
 
@@ -132,14 +151,17 @@ export function GlassDialog({
     value: openProp ?? (controller ? controllerOpen : undefined),
     defaultValue: defaultOpen,
     onChange: (next) => {
-      const returnValue = next ? undefined : (pendingReturnRef.current ?? controller?.getReturnValue())
+      const reason = pendingReasonRef.current ?? (next ? "trigger" : "close-button")
+      const returnValue = next ? undefined : pendingReturnRef.current
+      pendingReasonRef.current = undefined
       pendingReturnRef.current = undefined
-      onOpenChange?.(next, {
-        reason: next ? "trigger" : "close-button",
-        returnValue,
-      })
+      onOpenChangeRef.current?.(next, { reason, returnValue })
     },
   })
+
+  const setPendingReason = useCallback((reason?: DialogOpenChangeDetails["reason"]) => {
+    pendingReasonRef.current = reason
+  }, [])
 
   const setPendingReturnValue = useCallback((returnValue?: string) => {
     pendingReturnRef.current = returnValue
@@ -147,35 +169,43 @@ export function GlassDialog({
 
   const closeWith = useCallback(
     (returnValue?: string) => {
+      pendingReasonRef.current = "close-button"
       pendingReturnRef.current = returnValue
       if (controller) {
         controller.close(returnValue)
       } else {
         setOpenState(false)
       }
+      pendingReasonRef.current = undefined
+      pendingReturnRef.current = undefined
     },
     [controller, setOpenState]
   )
 
   const handleDialogOpenChange = useCallback(
     (next: boolean) => {
-      if (!next && !dismissible) {
+      const reason = pendingReasonRef.current ?? (next ? "trigger" : "escape")
+      if (!next && !dismissible && (reason === "escape" || reason === "outside-press")) {
+        pendingReasonRef.current = undefined
         pendingReturnRef.current = undefined
-        onDismissAttempt?.("escape")
+        onDismissAttempt?.(reason)
         return
       }
+      pendingReasonRef.current = reason
       if (controller) {
         if (next) controller.open()
-        else {
-          const rv = pendingReturnRef.current
-          pendingReturnRef.current = undefined
-          controller.close(rv)
-        }
+        else controller.close(pendingReturnRef.current)
       } else {
         setOpenState(next)
       }
+      pendingReasonRef.current = undefined
+      pendingReturnRef.current = undefined
     },
     [controller, dismissible, onDismissAttempt, setOpenState]
+  )
+
+  const effectiveDisablePointerDismissal = Boolean(
+    disablePointerDismissal || alert || !dismissible
   )
 
   const meta = useMemo<GlassDialogMetaContextValue>(
@@ -183,12 +213,24 @@ export function GlassDialog({
       open,
       alert,
       dismissible,
+      disablePointerDismissal: effectiveDisablePointerDismissal,
       controller,
       onDismissAttempt,
+      setPendingReason,
       setPendingReturnValue,
       closeWith,
     }),
-    [open, alert, dismissible, controller, onDismissAttempt, setPendingReturnValue, closeWith]
+    [
+      open,
+      alert,
+      dismissible,
+      effectiveDisablePointerDismissal,
+      controller,
+      onDismissAttempt,
+      setPendingReason,
+      setPendingReturnValue,
+      closeWith,
+    ]
   )
 
   return (
@@ -199,7 +241,7 @@ export function GlassDialog({
         defaultOpen={defaultOpen}
         onOpenChange={handleDialogOpenChange}
         modal={alert ? true : modal}
-        disablePointerDismissal={Boolean(disablePointerDismissal || alert || !dismissible)}
+        disablePointerDismissal={effectiveDisablePointerDismissal}
       >
         {children}
       </Dialog>
@@ -208,16 +250,24 @@ export function GlassDialog({
 }
 
 export const GlassDialogTrigger = forwardRef<PublicInstance, GlassDialogTriggerProps>(
-  function GlassDialogTrigger({ asChild, variant = "clear", size = "md", children, ...props }, ref) {
+  function GlassDialogTrigger(
+    { asChild, variant = "clear", size = "md", onClick, children, ...props },
+    ref
+  ) {
+    const meta = useContext(GlassDialogMetaContext)
+    const handleClick = (event: EventPayload) => {
+      onClick?.(event)
+      meta.setPendingReason("trigger")
+    }
     if (asChild) {
       return (
-        <DialogTrigger ref={ref} asChild {...props}>
+        <DialogTrigger ref={ref} asChild onClick={handleClick} {...props}>
           {children}
         </DialogTrigger>
       )
     }
     return (
-      <DialogTrigger ref={ref} asChild {...props}>
+      <DialogTrigger ref={ref} asChild onClick={handleClick} {...props}>
         <GlassButton variant={variant} size={size}>
           {children}
         </GlassButton>
@@ -249,6 +299,8 @@ export const GlassDialogBackdrop = forwardRef<PublicInstance, GlassDialogBackdro
         onMouseDown={(event: EventPayload) => {
           if (meta.alert || !meta.dismissible) {
             meta.onDismissAttempt?.("outside-press")
+          } else if (!meta.disablePointerDismissal) {
+            meta.setPendingReason("outside-press")
           }
           onMouseDown?.(event)
         }}
@@ -293,11 +345,11 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
         role={role ?? (meta.alert ? "alertdialog" : "dialog")}
         aria-modal={meta.alert || undefined}
         onKeyDown={(event: KeyEvent) => {
-          if (event.key === "escape" && !meta.dismissible) {
+          onKeyDown?.(event)
+          if (event.key === "escape" && !event.defaultPrevented && !meta.dismissible) {
             event.preventDefault()
             meta.onDismissAttempt?.("escape")
           }
-          onKeyDown?.(event)
         }}
         style={{
           position: inline ? "absolute" : "fixed",
@@ -491,32 +543,66 @@ export const GlassDialogClose = forwardRef<PublicInstance, GlassDialogCloseProps
     const { appearance } = useGlassTheme()
     const meta = useContext(GlassDialogMetaContext)
     const [pending, setPending] = useState(false)
+    const pendingRef = useRef(false)
+    const mountedRef = useRef(true)
+
+    useEffect(() => {
+      mountedRef.current = true
+      return () => {
+        mountedRef.current = false
+      }
+    }, [])
 
     const handleClick = (event: EventPayload) => {
+      if (disabled || pendingRef.current) return
       onClick?.(event)
       if (!action) {
+        meta.setPendingReason("close-button")
         meta.setPendingReturnValue(value)
         return
       }
       try {
         const res = action()
         if (res && typeof (res as Promise<unknown>).then === "function") {
+          pendingRef.current = true
           setPending(true)
           void (res as Promise<unknown>).then(
             () => {
-              setPending(false)
+              pendingRef.current = false
+              if (mountedRef.current) setPending(false)
               meta.closeWith(value)
             },
             () => {
-              setPending(false)
+              pendingRef.current = false
+              if (mountedRef.current) setPending(false)
             }
           )
           return
         }
         meta.closeWith(value)
       } catch {
-        setPending(false)
+        pendingRef.current = false
+        if (mountedRef.current) setPending(false)
       }
+    }
+
+    if (asChild && action) {
+      return renderSlot({
+        asChild: true,
+        children,
+        ref,
+        defaultTabIndex: 0,
+        props: {
+          ...props,
+          ...buttonProps({
+            tabIndex: props.tabIndex,
+            disabled: Boolean(disabled || pending),
+            onKeyDown: props.onKeyDown,
+            onKeyUp: props.onKeyUp,
+            onClick: handleClick,
+          }),
+        },
+      })
     }
 
     if (asChild) {
@@ -531,6 +617,7 @@ export const GlassDialogClose = forwardRef<PublicInstance, GlassDialogCloseProps
       return (
         <GlassButton
           ref={ref}
+          {...props}
           variant={variant === "solid" ? "prominent" : "clear"}
           size="sm"
           loading={pending}
@@ -554,7 +641,7 @@ export const GlassDialogClose = forwardRef<PublicInstance, GlassDialogCloseProps
           variant={variant === "solid" ? "prominent" : "clear"}
           size="sm"
           disabled={disabled}
-          accentColor="#0a84ff"
+          accentColor={variant === "destructive" ? "#ef4444" : "#0a84ff"}
           style={
             variant === "destructive"
               ? { color: appearance === "dark" ? "#ff6961" : "#dc2626", ...props.style }

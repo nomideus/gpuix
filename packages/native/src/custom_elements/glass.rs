@@ -996,10 +996,7 @@ fn build_liquid_glass_primitive(
             break;
         }
         let max_drop_field = (droplet.hx.min(droplet.hy) - 0.5).max(0.0);
-        let field_r_css = droplet
-            .corner_radius
-            .max(min_field_css)
-            .min(max_drop_field);
+        let field_r_css = droplet.corner_radius.max(min_field_css).min(max_drop_field);
         near_box[slot] = [
             droplet.x / unit_css,
             droplet.y / unit_css,
@@ -1399,7 +1396,11 @@ impl gpui::Element for LiquidGlassElement {
         }
 
         if self.config.reduced_transparency {
-            window.paint_quad(opaque_glass_quad(&primitive, window.scale_factor()));
+            let scale = window.scale_factor();
+            window.paint_quad(opaque_glass_quad(&primitive, scale));
+            for droplet_quad in opaque_droplet_quads(&primitive, &self.config.droplets, scale) {
+                window.paint_quad(droplet_quad);
+            }
         } else {
             window.paint_liquid_glass(primitive);
         }
@@ -1447,6 +1448,71 @@ fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::
         b: over(outline_b, border_b),
         a: alpha * primitive.opacity,
     })
+}
+
+fn opaque_droplet_quads(
+    primitive: &gpui::LiquidGlass,
+    droplets: &[GlassDropletConfig],
+    scale_factor: f32,
+) -> Vec<gpui::PaintQuad> {
+    if droplets.is_empty() {
+        return Vec::new();
+    }
+    let [r, g, b, _] = primitive.surface_color;
+    let [border_r, border_g, border_b, border_alpha] = primitive.border_color;
+    let [outline_r, outline_g, outline_b, outline_alpha] = primitive.outline_color;
+    let alpha = outline_alpha + border_alpha * (1.0 - outline_alpha);
+    let over = |outline: f32, border: f32| {
+        if alpha > 0.0 {
+            (outline * outline_alpha + border * border_alpha * (1.0 - outline_alpha)) / alpha
+        } else {
+            0.0
+        }
+    };
+    let border_width = gpui::px(primitive.lighting_b[3] / primitive.metrics[2]);
+    let border_color = gpui::Rgba {
+        r: over(outline_r, border_r),
+        g: over(outline_g, border_g),
+        b: over(outline_b, border_b),
+        a: alpha * primitive.opacity,
+    };
+    let fill = gpui::Rgba {
+        r,
+        g,
+        b,
+        a: primitive.opacity,
+    };
+    let scale = scale_factor.max(1e-3);
+    let center_x =
+        (primitive.body_bounds.origin.x.0 + primitive.body_bounds.size.width.0 * 0.5) / scale;
+    let center_y =
+        (primitive.body_bounds.origin.y.0 + primitive.body_bounds.size.height.0 * 0.5) / scale;
+
+    droplets
+        .iter()
+        .take(4)
+        .map(|droplet| {
+            let corner = gpui::px(droplet.corner_radius.min(droplet.hx.min(droplet.hy)));
+            gpui::fill(
+                Bounds {
+                    origin: gpui::point(
+                        gpui::px(center_x + droplet.x - droplet.hx),
+                        gpui::px(center_y + droplet.y - droplet.hy),
+                    ),
+                    size: gpui::size(gpui::px(droplet.hx * 2.0), gpui::px(droplet.hy * 2.0)),
+                },
+                fill,
+            )
+            .corner_radii(Corners {
+                top_left: corner,
+                top_right: corner,
+                bottom_right: corner,
+                bottom_left: corner,
+            })
+            .border_widths(border_width)
+            .border_color(border_color)
+        })
+        .collect()
 }
 
 pub struct GlassElement {
@@ -2393,5 +2459,52 @@ mod tests {
             with_droplets.bounds.size.width.0 > without_droplets.bounds.size.width.0,
             "droplets past body edge must expand paint_bounds width"
         );
+    }
+
+    #[test]
+    fn opaque_droplet_quads_match_surface_and_bounds() {
+        let raw = HashMap::from([
+            ("reducedTransparency".to_string(), serde_json::json!(true)),
+            ("surfaceColor".to_string(), serde_json::json!("#0a84ff")),
+            ("opacity".to_string(), serde_json::json!(0.8)),
+            (
+                "droplets".to_string(),
+                serde_json::json!([
+                    { "x": 85.0, "y": 0.0, "radius": 17.0, "softness": 14.0 },
+                    { "x": 120.0, "y": 4.0, "width": 20.0, "height": 12.0 }
+                ]),
+            ),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        let registry: SharedGlassRegistry = Default::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(40.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+        };
+        let scale = 2.0;
+        let primitive = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            scale,
+            0.8,
+            None,
+            &config,
+            &GlassAnimState::default(),
+            &registry,
+        );
+        let body = opaque_glass_quad(&primitive, scale);
+        let quads = opaque_droplet_quads(&primitive, &config.droplets, scale);
+        assert_eq!(quads.len(), 2);
+        // Body center is (20 + 60, 40 + 20) = (80, 60). First droplet: (80+85-17, 60-17, 34, 34).
+        assert_eq!(quads[0].bounds.origin.x, gpui::px(148.0));
+        assert_eq!(quads[0].bounds.origin.y, gpui::px(43.0));
+        assert_eq!(quads[0].bounds.size.width, gpui::px(34.0));
+        assert_eq!(quads[0].bounds.size.height, gpui::px(34.0));
+        assert_eq!(quads[0].corner_radii.top_left, gpui::px(17.0));
+        assert_eq!(quads[0].background, body.background);
+        assert_eq!(quads[0].border_widths, body.border_widths);
+        assert_eq!(quads[0].border_color, body.border_color);
+        assert_eq!(quads[1].corner_radii.top_left, gpui::px(6.0));
     }
 }

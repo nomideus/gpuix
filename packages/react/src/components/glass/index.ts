@@ -267,10 +267,9 @@ export {
   GlassSweepHost,
   SWEEP,
   cancelGlassSweep,
-  pullPage,
+  setGlassSweepPull,
   sweepFrom,
   sweepPage,
-  warmSweep,
 } from "./glass-sweep.js"
 export type {
   GlassSweepControlBounds,

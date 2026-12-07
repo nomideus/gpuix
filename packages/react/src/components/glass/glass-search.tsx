@@ -12,6 +12,7 @@ import { rankGlassSearchItems } from "@gpuix/native/glass"
 import type { GlassSearchItem, GlassSearchLayer } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassProps, KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import { buttonProps } from "../button.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
@@ -247,9 +248,8 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             <text style={{ color: surface.mutedTextColor, fontSize: 15 }}>⌕</text>
             {activeLayer ? (
               <div
-                role="button"
-                tabIndex={0}
-                onClick={() => selectLayer(null)}
+                aria-label={`Remove ${activeLayer.label} filter`}
+                {...buttonProps({ onClick: () => selectLayer(null) })}
                 style={{
                   display: "flex",
                   flexDirection: "row",
@@ -270,6 +270,8 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             ) : null}
             <input
               ref={ref}
+              role="combobox"
+              aria-expanded={showPopup}
               aria-label={label}
               value={query}
               placeholder={placeholder}
@@ -287,7 +289,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   if (hits.length > 0) {
                     setHighlightedIndex((i) => (i - 1 + hits.length) % hits.length)
                   }
-                } else if (event.key === "enter") {
+                } else if (event.key === "enter" && !event.isHeld) {
                   const chosen = hits[highlightedIndex]
                   if (chosen) {
                     event.preventDefault()
@@ -316,13 +318,13 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               cohesion={12}
               cohesionGroup={cohesionGroup}
               interactive
-              role="button"
               aria-label="Clear search"
-              tabIndex={0}
-              onClick={() => {
-                setQuery("")
-                onQueryChange?.("")
-              }}
+              {...buttonProps({
+                onClick: () => {
+                  setQuery("")
+                  onQueryChange?.("")
+                },
+              })}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -360,9 +362,9 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   cohesion={12}
                   cohesionGroup={cohesionGroup}
                   interactive
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => selectLayer(selected ? null : layer.value)}
+                  {...buttonProps({
+                    onClick: () => selectLayer(selected ? null : layer.value),
+                  })}
                   style={{
                     display: "flex",
                     flexDirection: "row",
@@ -394,11 +396,13 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             snapMargin={8}
             deferred
             priority={1}
-            occlude={false}
+            occlude
             style={{ backgroundColor: "transparent" }}
           >
             <GlassLayer
               defaults={GLASS_OPTICS_PRESETS.popup}
+              role="listbox"
+              aria-label={label}
               variant="clear"
               material="clear"
               bendMode="radial"

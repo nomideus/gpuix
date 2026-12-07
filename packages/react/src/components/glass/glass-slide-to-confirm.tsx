@@ -12,14 +12,15 @@ import {
   setGlassSweepPull,
 } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
-import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import type { GlassProps, KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
 
 export type GlassSlideState = "idle" | "dragging" | "pending" | "success" | "error"
 export type GlassSlideSize = "sm" | "md" | "lg" | "xl" | "compact"
 
-export interface GlassSlideToConfirmProps {
+export interface GlassSlideToConfirmProps
+  extends Omit<GlassProps, "children" | "variant" | "mirror"> {
   children: string
   onConfirm: () => unknown
   onConfirmError?: (error: unknown) => void
@@ -38,6 +39,7 @@ export interface GlassSlideToConfirmProps {
   disabled?: boolean
   style?: StyleDesc
   tabIndex?: number
+  "aria-label"?: string
 }
 
 const SLIDE_METRICS: Record<
@@ -71,6 +73,14 @@ export const GlassSlideToConfirm = forwardRef<PublicInstance, GlassSlideToConfir
       disabled = false,
       style,
       tabIndex,
+      onLayout,
+      onMouseDown,
+      onMouseMove,
+      onMouseUp,
+      onKeyDown,
+      role,
+      "aria-label": ariaLabel,
+      ...rest
     },
     ref
   ): ReactElement {
@@ -90,6 +100,16 @@ export const GlassSlideToConfirm = forwardRef<PublicInstance, GlassSlideToConfir
         setGlassSweepPull(0)
       }
     }, [])
+
+    useEffect(() => {
+      if (!disabled) return
+      if (dragRef.current.isActive()) {
+        dragRef.current.cancel()
+        setProgress(0)
+        setGlassSweepPull(0)
+        setState((prev) => (prev === "dragging" ? "idle" : prev))
+      }
+    }, [disabled])
 
     const metrics = SLIDE_METRICS[size]
     const travelWidth = Math.max(1, trackWidth - metrics.thumbSize - metrics.pad * 2)
@@ -139,15 +159,17 @@ export const GlassSlideToConfirm = forwardRef<PublicInstance, GlassSlideToConfir
 
     const handleMouseDown = useCallback(
       (event: EventPayload) => {
+        onMouseDown?.(event)
         if (locked || event.button !== 0 || typeof event.x !== "number") return
         dragRef.current.start(event.x, progress)
         setState("dragging")
       },
-      [locked, progress]
+      [locked, onMouseDown, progress]
     )
 
     const handleMouseMove = useCallback(
       (event: EventPayload) => {
+        onMouseMove?.(event)
         if (locked || !dragRef.current.isActive() || typeof event.x !== "number") return
         const next = dragRef.current.move(event.x, travelWidth)
         if (next === undefined) return
@@ -158,41 +180,52 @@ export const GlassSlideToConfirm = forwardRef<PublicInstance, GlassSlideToConfir
           triggerConfirm()
         }
       },
-      [locked, travelWidth, triggerConfirm]
+      [locked, onMouseMove, travelWidth, triggerConfirm]
     )
 
-    const finishDrag = useCallback(() => {
-      if (!dragRef.current.isActive()) return
-      const res = dragRef.current.end(threshold)
-      if (res.confirmed) {
-        triggerConfirm()
-      } else {
-        setProgress(0)
-        setGlassSweepPull(0)
-        setState("idle")
-      }
-    }, [threshold, triggerConfirm])
+    const finishDrag = useCallback(
+      (event: EventPayload) => {
+        onMouseUp?.(event)
+        if (event.button !== undefined && event.button !== 0) return
+        if (!dragRef.current.isActive()) return
+        const res = dragRef.current.end(threshold)
+        if (res.confirmed) {
+          triggerConfirm()
+        } else {
+          setProgress(0)
+          setGlassSweepPull(0)
+          setState("idle")
+        }
+      },
+      [onMouseUp, threshold, triggerConfirm]
+    )
 
     const handleKeyDown = useCallback(
       (event: KeyEvent) => {
-        if (locked) return
+        onKeyDown?.(event)
+        if (locked || event.defaultPrevented) return
         if (event.key === "right" || event.key === "ArrowRight") {
           event.preventDefault()
           const next = Math.min(1, progress + 0.25)
           setProgress(next)
           setGlassSweepPull(next)
           if (next >= threshold) triggerConfirm()
-        } else if (event.key === "left" || event.key === "ArrowLeft" || event.key === "home") {
+        } else if (event.key === "left" || event.key === "ArrowLeft" || event.key === "home" || event.key === "Home") {
           event.preventDefault()
           setProgress(0)
           setGlassSweepPull(0)
           setState("idle")
-        } else if (event.key === "end" || isGlassActivateKey(event.key)) {
+        } else if (event.key === "end" || event.key === "End") {
+          if (event.isHeld) return
+          event.preventDefault()
+          triggerConfirm()
+        } else if (isGlassActivateKey(event.key)) {
+          if (event.isHeld) return
           event.preventDefault()
           triggerConfirm()
         }
       },
-      [locked, progress, threshold, triggerConfirm]
+      [locked, onKeyDown, progress, threshold, triggerConfirm]
     )
 
     const thumbLeft = metrics.pad + progress * travelWidth
@@ -212,23 +245,24 @@ export const GlassSlideToConfirm = forwardRef<PublicInstance, GlassSlideToConfir
       <GlassLayer
         ref={ref}
         defaults={GLASS_OPTICS_PRESETS.slideTrack}
+        {...rest}
         variant="clear"
         material="clear"
         disabled={disabled}
-        role="slider"
-        aria-label={children}
+        role={role ?? "slider"}
+        aria-label={ariaLabel ?? children}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
         aria-disabled={disabled || undefined}
         tabIndex={disabled ? -1 : (tabIndex ?? 0)}
         onLayout={(e) => {
+          onLayout?.(e)
           if (typeof e.width === "number" && e.width > 0) setTrackWidth(e.width)
         }}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={finishDrag}
-        onMouseLeave={finishDrag}
         onKeyDown={handleKeyDown}
         style={{
           position: "relative",

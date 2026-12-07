@@ -4,7 +4,13 @@ import type { PublicInstance, StyleDesc } from "../../types/host.js"
 import { buttonProps } from "../button.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
-import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
+import {
+  GLASS_OPTICS_PRESETS,
+  GLASS_RADII,
+  QUICK,
+  useGlassTempo,
+  useGlassTheme,
+} from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
 export type GlassButtonVariant = "clear" | "tinted" | "prominent"
@@ -153,7 +159,9 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
         ref={ref}
         defaults={{
           ...GLASS_OPTICS_PRESETS.button,
-          ...(resolvedTempo === "quick" ? { pressScale: 0.045 } : undefined),
+          ...(resolvedTempo === "quick"
+            ? { pressScale: 0.045 * (QUICK.pressMs / 140) }
+            : undefined),
         }}
         {...rest}
         variant={variant === "tinted" ? "tinted" : "clear"}

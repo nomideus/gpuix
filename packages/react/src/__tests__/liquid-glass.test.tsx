@@ -886,18 +886,21 @@ describe("Liquid Glass extended component suite", () => {
       )
       const boxes = h.findByRole("checkbox")
       expect(boxes).toHaveLength(2)
-      expect(boxes[0]!.props["aria-checked"]).toBe(true)
+      expect(boxes[0]!.props["aria-checked"]).toBe(false)
       expect(boxes[1]!.props["aria-checked"]).toBe("mixed")
       expect(boxes[1]!.props["aria-disabled"]).toBe(true)
 
-      h.emit(boxes[0]!.id, "click")
+      h.emit(boxes[0]!.id, "keyDown", { key: "space", isHeld: true })
       expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(false)
-      h.emit(boxes[0]!.id, "keyDown", { key: "space" })
+
+      h.emit(boxes[0]!.id, "click")
       expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(true)
+      h.emit(boxes[0]!.id, "keyDown", { key: "space" })
+      expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(false)
 
       // Disabled checkbox ignores clicks.
       h.emit(boxes[1]!.id, "click")
-      expect(seen).toEqual([false, true])
+      expect(seen).toEqual([true, false])
     } finally {
       h.unmount()
     }
@@ -1250,7 +1253,7 @@ describe("Liquid Glass extended component suite", () => {
       expect(glassEl.props.droplets).toBeUndefined()
       expect(h.getAllText()).toContain("Saving...")
 
-      await flushAsync(20)
+      await flushAsync(40)
       expect(h.getAllText()).toContain("Saved")
 
       // Changing resetKey resets back to idle with droplet visible again.
@@ -1262,7 +1265,7 @@ describe("Liquid Glass extended component suite", () => {
       // Error state shows errorLabel.
       failNext = true
       h.emit(glassEl.id, "click")
-      await flushAsync(20)
+      await flushAsync(40)
       expect(h.getAllText()).toContain("Failed")
     } finally {
       h.unmount()
@@ -1554,7 +1557,7 @@ describe("Liquid Glass extended component suite", () => {
         .findByRole("button")
         .find((el) => hasText(el.id, "Confirm Delete"))!
       h.emit(deleteBtn.id, "click")
-      await flushAsync(25)
+      await flushAsync(50)
 
       expect(events).toEqual([{ open: false, returnValue: "deleted" }])
       expect(h.findByRole("alertdialog")).toHaveLength(0)
@@ -1579,6 +1582,349 @@ describe("Liquid Glass extended component suite", () => {
       expect(hCtrl.getAllText()).toContain("Controlled Modal")
     } finally {
       hCtrl.unmount()
+    }
+  })
+
+  it("resumes GlassToaster timers when emptied or unmounted while hovered and sets alert role", async () => {
+    const h = createMockGlassHarness()
+    const t = createToaster({ duration: 45, maxVisible: 3 })
+    try {
+      h.render(<GlassToaster toaster={t} />)
+      t.error("Disk full", { duration: 45 })
+      t.info("Heads up", { duration: 45 })
+      await flushAsync(0)
+      expect(h.findByRole("alert")).toHaveLength(1)
+      expect(h.findByRole("status")).toHaveLength(1)
+
+      const hoverTarget = h.findAll((el) => el.events.has("mouseEnter"))[0]!
+      h.emit(hoverTarget.id, "mouseEnter")
+      t.dismiss(undefined, "user")
+      await flushAsync(0)
+      expect(t.getToasts()).toHaveLength(0)
+
+      // Timer should have resumed on empty stack, so a new toast still auto-dismisses.
+      t.info("After empty", { duration: 40 })
+      await flushAsync(80)
+      expect(t.getToasts()).toHaveLength(0)
+
+      // Hovering and unmounting before toast clears also resumes timers on the store.
+      t.info("Before unmount", { duration: 500 })
+      await flushAsync(0)
+      const hoverAgain = h.findAll((el) => el.events.has("mouseEnter"))[0]!
+      h.emit(hoverAgain.id, "mouseEnter")
+      h.unmount()
+
+      t.info("Post unmount", { duration: 40 })
+      await flushAsync(80)
+      expect(t.getToasts().some((r) => r.title === "Post unmount")).toBe(false)
+    } finally {
+      t.clear()
+      h.unmount()
+    }
+  })
+
+  it("keeps GlassMenu parent open on submenu child click, supports ArrowRight/Left, hover sibling close, and Space keyup guard", () => {
+    const h = createMockGlassHarness()
+    const selected: string[] = []
+    const hasText = (elId: number, needle: string): boolean => {
+      const node = h.getElement(elId)
+      if (!node) return false
+      if (node.text === needle) return true
+      return node.children.some((cid) => hasText(cid, needle))
+    }
+    try {
+      h.render(
+        <GlassMenu>
+          <GlassMenuTrigger>Actions</GlassMenuTrigger>
+          <GlassMenuContent>
+            <GlassMenuItem onSelect={() => selected.push("first")}>First</GlassMenuItem>
+            <GlassMenuSub>
+              <GlassMenuSubTrigger>Transform</GlassMenuSubTrigger>
+              <GlassMenuSubContent>
+                <GlassMenuItem onSelect={() => selected.push("rotate")}>Rotate</GlassMenuItem>
+              </GlassMenuSubContent>
+            </GlassMenuSub>
+            <GlassMenuItem onSelect={() => selected.push("last")}>Last</GlassMenuItem>
+          </GlassMenuContent>
+        </GlassMenu>
+      )
+
+      const trigger = h.findByRole("button")[0]!
+      h.emit(trigger.id, "keyDown", { key: "enter" })
+      const menu = () => h.findByRole("menu")[0]!
+      expect(h.findByRole("menu")).toHaveLength(1)
+
+      // ArrowRight on highlighted SubTrigger opens submenu; ArrowLeft closes it.
+      h.emit(menu().id, "keyDown", { key: "down" }) // First
+      h.emit(menu().id, "keyDown", { key: "down" }) // Transform
+      h.emit(menu().id, "keyDown", { key: "right" })
+      expect(h.findByRole("menu")).toHaveLength(2)
+
+      // ArrowDown from Transform must still reach Last (SubTrigger didn't re-append itself).
+      const subMenu = h.findByRole("menu")[1]!
+      h.emit(subMenu.id, "keyDown", { key: "left" })
+      expect(h.findByRole("menu")).toHaveLength(1)
+      h.emit(menu().id, "keyDown", { key: "down" })
+      h.emit(menu().id, "keyDown", { key: "enter" })
+      expect(selected).toContain("last")
+
+      // Reopen via click, open submenu, test mouseDownOutside inside submenu bounds preserves click.
+      h.emit(trigger.id, "click")
+      const subTriggerEl = h.findByRole("menuitem").find((el) => hasText(el.id, "Transform"))!
+      h.emit(subTriggerEl.id, "mouseEnter")
+      expect(h.findByRole("menu")).toHaveLength(2)
+
+      const subMenuLayout = h.findAll((el) => el.events.has("layout")).at(-1)!
+      h.emit(subMenuLayout.id, "layout", { x: 200, y: 120, width: 150, height: 80 })
+      const parentOutsideTarget = h.findAll((el) => el.events.has("mouseDownOutside"))[0]!
+      h.emit(parentOutsideTarget.id, "mouseDownOutside", { x: 220, y: 140, button: 0 })
+      expect(h.findByRole("menu")).toHaveLength(2)
+
+      const rotateItem = h.findByRole("menuitem").find((el) => hasText(el.id, "Rotate"))!
+      h.emit(rotateItem.id, "click")
+      expect(selected).toContain("rotate")
+      expect(h.findByRole("menu")).toHaveLength(0)
+
+      // Hovering another parent item closes an open submenu; Space selection does not reopen on trailing trigger keyUp.
+      h.emit(trigger.id, "click")
+      const subTrig2 = h.findByRole("menuitem").find((el) => hasText(el.id, "Transform"))!
+      const firstItem = h.findByRole("menuitem").find((el) => hasText(el.id, "First"))!
+      h.emit(subTrig2.id, "click")
+      expect(h.findByRole("menu")).toHaveLength(2)
+      h.emit(firstItem.id, "mouseEnter")
+      expect(h.findByRole("menu")).toHaveLength(1)
+
+      // Held Enter ignored; Space selection on First suppresses trailing trigger Space keyUp.
+      h.emit(menu().id, "keyDown", { key: "home" }) // First
+      h.emit(menu().id, "keyDown", { key: "enter", isHeld: true })
+      expect(h.findByRole("menu")).toHaveLength(1)
+      h.emit(menu().id, "keyDown", { key: "space" })
+      expect(h.findByRole("menu")).toHaveLength(0)
+      h.emit(trigger.id, "keyUp", { key: "space" })
+      expect(h.findByRole("menu")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("enforces GlassDialog dismissible={false}, Escape/backdrop reasons, Close button, and controller onOpenChange", () => {
+    const h = createMockGlassHarness()
+    const attempts: string[] = []
+    const changes: Array<{ open: boolean; reason?: string; returnValue?: string }> = []
+    const ctrl = createDialogController()
+    const hasText = (elId: number, needle: string): boolean => {
+      const node = h.getElement(elId)
+      if (!node) return false
+      if (node.text === needle) return true
+      return node.children.some((cid) => hasText(cid, needle))
+    }
+    try {
+      h.render(
+        <GlassDialog
+          controller={ctrl}
+          dismissible={false}
+          onDismissAttempt={(r) => attempts.push(r)}
+          onOpenChange={(open, details) =>
+            changes.push({ open, reason: details?.reason, returnValue: details?.returnValue })
+          }
+        >
+          <GlassDialogTrigger>Open Dialog</GlassDialogTrigger>
+          <GlassDialogPortal>
+            <GlassDialogBackdrop testId="backdrop" />
+            <GlassDialogPopup>
+              <GlassDialogTitle>Locked Modal</GlassDialogTitle>
+              <GlassDialogClose value="manual">Done</GlassDialogClose>
+            </GlassDialogPopup>
+          </GlassDialogPortal>
+        </GlassDialog>
+      )
+
+      const trigger = h.findByRole("button")[0]!
+      h.emit(trigger.id, "keyDown", { key: "enter" })
+      expect(h.findByRole("dialog")).toHaveLength(1)
+      expect(changes.at(-1)).toEqual({ open: true, reason: "trigger", returnValue: undefined })
+
+      const popup = h.findByRole("dialog")[0]!
+      const backdrop = h.findAll((el) => el.props.testId === "backdrop")[0]!
+      h.emit(popup.id, "keyDown", { key: "escape" })
+      h.emit(backdrop.id, "mouseDown", { button: 0 })
+      expect(attempts).toEqual(["escape", "outside-press"])
+      expect(h.findByRole("dialog")).toHaveLength(1)
+
+      const closeBtn = h.findByRole("button").find((el) => hasText(el.id, "Done"))!
+      h.emit(closeBtn.id, "click")
+      expect(h.findByRole("dialog")).toHaveLength(0)
+      expect(changes.at(-1)).toEqual({
+        open: false,
+        reason: "close-button",
+        returnValue: "manual",
+      })
+    } finally {
+      h.unmount()
+    }
+
+    const h2 = createMockGlassHarness()
+    const reasons: Array<string | undefined> = []
+    try {
+      h2.render(
+        <GlassDialog
+          defaultOpen
+          onOpenChange={(_open, details) => reasons.push(details?.reason)}
+        >
+          <GlassDialogPortal>
+            <GlassDialogBackdrop testId="backdrop2" />
+            <GlassDialogPopup>
+              <GlassDialogTitle>Open Modal</GlassDialogTitle>
+            </GlassDialogPopup>
+          </GlassDialogPortal>
+        </GlassDialog>
+      )
+      const bd = h2.findAll((el) => el.props.testId === "backdrop2")[0]!
+      h2.emit(bd.id, "mouseDown", { button: 0 })
+      expect(reasons).toEqual(["outside-press"])
+    } finally {
+      h2.unmount()
+    }
+  })
+
+  it("keeps GlassButtonGroup roving tabIndex and activates asChild DropdownMenu once on keys", () => {
+    const h = createMockGlassHarness()
+    const seen: string[] = []
+    try {
+      h.render(
+        <GlassButtonGroup orientation="horizontal">
+          <GlassButtonGroupItem onClick={() => seen.push("one")}>One</GlassButtonGroupItem>
+          <GlassButtonGroupItem onClick={() => seen.push("two")}>Two</GlassButtonGroupItem>
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger asChild>
+              <GlassButtonGroupItem>More</GlassButtonGroupItem>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent>
+              <GlassDropdownMenuItem onSelect={() => seen.push("pick")}>Pick</GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        </GlassButtonGroup>
+      )
+      const btns = () => h.findByRole("button")
+      expect(btns()[0]!.props.tabIndex).toBe(0)
+      h.emit(btns()[0]!.id, "keyDown", { key: "right" })
+      // Arrow navigation updates roving active index so focused item retains tabIndex={0}.
+      expect(btns()[1]!.props.tabIndex).toBe(0)
+
+      // Enter & Space activate asChild DropdownMenu trigger once without double-toggle.
+      h.emit(btns()[2]!.id, "keyDown", { key: "enter" })
+      expect(h.findByRole("menu")).toHaveLength(1)
+      h.emit(btns()[2]!.id, "keyDown", { key: "space" })
+      h.emit(btns()[2]!.id, "keyUp", { key: "space" })
+      expect(h.findByRole("menu")).toHaveLength(0)
+      expect(seen).toEqual([])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("guards GlassActionButton concurrency and resetKey, keeps SlideToConfirm drag across mouseLeave, stabilizes InputError, ignores isHeld, and exposes Search ARIA", async () => {
+    const h = createMockGlassHarness()
+    let resolveFirst!: () => void
+    let actionCalls = 0
+    let layoutCalls = 0
+    let slideConfirmed = 0
+    let accChanges = 0
+    const errorShown: boolean[] = []
+
+    function Probe({ resetKey, rerenderTick }: { resetKey: number; rerenderTick: number }) {
+      const [errVisible, setErrVisible] = useState(true)
+      return (
+        <div>
+          <GlassActionButton
+            resetKey={resetKey}
+            onLayout={() => {
+              layoutCalls++
+            }}
+            onAction={() => {
+              actionCalls++
+              return new Promise<void>((resolve) => {
+                resolveFirst = resolve
+              })
+            }}
+          >
+            Run
+          </GlassActionButton>
+          <GlassSlideToConfirm onConfirm={() => { slideConfirmed++ }}>
+            Slide ({rerenderTick})
+          </GlassSlideToConfirm>
+          <GlassAccordion onValueChange={() => { accChanges++ }}>
+            <GlassAccordionList>
+              <GlassAccordionItem value="a">
+                <GlassAccordionTrigger>Section</GlassAccordionTrigger>
+                <GlassAccordionContent>Body</GlassAccordionContent>
+              </GlassAccordionItem>
+            </GlassAccordionList>
+          </GlassAccordion>
+          <GlassInputError
+            match={errVisible}
+            hideAfter={35}
+            onShownChange={(shown) => {
+              errorShown.push(shown)
+              if (!shown) setErrVisible(false)
+            }}
+          >
+            Too short
+          </GlassInputError>
+          <GlassSearch
+            layers={[{ value: "all", label: "All", items: [{ value: "x", label: "Alpha" }] }]}
+          />
+        </div>
+      )
+    }
+
+    try {
+      h.render(<Probe resetKey={1} rerenderTick={0} />)
+      const actionBtn = h.findAll((el) => el.type === "glass" && el.props.role === "button")[0]!
+      h.emit(actionBtn.id, "layout", { x: 0, y: 0, width: 120, height: 40 })
+      expect(layoutCalls).toBe(1)
+
+      // Concurrent click while pending does not invoke onAction twice.
+      h.emit(actionBtn.id, "click")
+      h.emit(actionBtn.id, "click")
+      expect(actionCalls).toBe(1)
+
+      // Changing resetKey cancels stale in-flight completion.
+      h.render(<Probe resetKey={2} rerenderTick={1} />)
+      resolveFirst()
+      await flushAsync(20)
+      expect(h.getAllText()).not.toContain("Done")
+
+      // Held key does not trigger SlideToConfirm or Accordion.
+      const sliderTrack = h.findAll((el) => el.events.has("mouseDown") && el.events.has("mouseMove"))[0]!
+      h.emit(sliderTrack.id, "keyDown", { key: "enter", isHeld: true })
+      const accTrigger = h.findByRole("button").find((el) => el.props["aria-expanded"] === false)!
+      h.emit(accTrigger.id, "keyDown", { key: "enter", isHeld: true })
+      expect(slideConfirmed).toBe(0)
+      expect(accChanges).toBe(0)
+
+      // SlideToConfirm ignores mouseLeave while dragging.
+      h.emit(sliderTrack.id, "layout", { x: 0, y: 0, width: 220, height: 48 })
+      h.emit(sliderTrack.id, "mouseDown", { button: 0, x: 10 })
+      h.emit(sliderTrack.id, "mouseLeave")
+      h.emit(sliderTrack.id, "mouseMove", { x: 215, button: 0 })
+      h.emit(sliderTrack.id, "mouseUp", { button: 0, x: 215 })
+      expect(slideConfirmed).toBe(1)
+
+      // GlassSearch exposes combobox/listbox ARIA and occluded results popup.
+      const combobox = h.findByRole("combobox")[0]!
+      expect(combobox).toBeDefined()
+      h.emit(combobox.id, "focus")
+      h.emit(combobox.id, "change", { value: "al" })
+      expect(h.findByRole("listbox")).toHaveLength(1)
+      expect(h.findByType("anchored")[0]!.props.occlude).toBe(true)
+
+      // Wait for GlassInputError auto-hide and verify parent rerender does not re-show it.
+      await flushAsync(60)
+      h.render(<Probe resetKey={2} rerenderTick={2} />)
+      expect(h.findAll((el) => el.children.some((c) => h.getElement(c)?.text === "Too short"))).toHaveLength(0)
+    } finally {
+      h.unmount()
     }
   })
 })

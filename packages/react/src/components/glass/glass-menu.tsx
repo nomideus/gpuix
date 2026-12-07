@@ -9,7 +9,11 @@ import {
   useState,
 } from "react"
 import type { ReactElement, ReactNode } from "react"
-import { isGlassActivateKey } from "@gpuix/native/glass"
+import {
+  createGlassMenuNavigation,
+  isGlassActivateKey,
+} from "@gpuix/native/glass"
+import type { GlassMenuNavEntry, GlassMenuNavigation } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
 import type { FloatingAlign, FloatingSide } from "../floating.js"
@@ -25,22 +29,17 @@ import type { GlassPopup } from "./glass-popup.js"
 import { GLASS_RADII, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
-interface MenuActionRecord {
-  id: number
-  disabled: boolean
-  trigger: () => void
-  isSubTrigger?: boolean
-  openSub?: () => void
-}
-
 interface GlassMenuContextValue {
+  rootPopup: GlassPopup
   popup: GlassPopup
   activeId: number | null
   setActiveId: (id: number | null) => void
-  registerItem: (record: MenuActionRecord) => void
-  unregisterItem: (id: number) => void
-  moveActive: (delta: number) => void
+  registerItem: (record: GlassMenuNavEntry) => () => void
+  moveActive: (delta: -1 | 1) => void
+  firstActive: () => void
+  lastActive: () => void
   activateHighlighted: () => boolean
+  openActiveSubmenu: () => boolean
   closeAll: () => void
 }
 
@@ -76,47 +75,47 @@ export function GlassMenu({
     opening: "grow",
     tempo,
   })
-  const itemsRef = useRef<MenuActionRecord[]>([])
-  const [activeId, setActiveId] = useState<number | null>(null)
+  const navRef = useRef<GlassMenuNavigation | null>(null)
+  if (!navRef.current) navRef.current = createGlassMenuNavigation()
+  const [activeId, setActiveIdState] = useState<number | null>(null)
+  const activeIdRef = useRef<number | null>(null)
+  activeIdRef.current = activeId
 
-  const registerItem = useCallback((record: MenuActionRecord) => {
-    const existing = itemsRef.current.find((i) => i.id === record.id)
-    if (existing) {
-      existing.disabled = record.disabled
-      existing.trigger = record.trigger
-      existing.isSubTrigger = record.isSubTrigger
-      existing.openSub = record.openSub
-    } else {
-      itemsRef.current.push(record)
-    }
+  const setActiveId = useCallback((id: number | null) => {
+    navRef.current!.closeOtherSubmenus(id)
+    activeIdRef.current = id
+    setActiveIdState(id)
   }, [])
 
-  const unregisterItem = useCallback((id: number) => {
-    itemsRef.current = itemsRef.current.filter((i) => i.id !== id)
-  }, [])
-
-  const moveActive = useCallback(
-    (delta: number) => {
-      const enabled = itemsRef.current.filter((i) => !i.disabled)
-      if (enabled.length === 0) return
-      const idx = enabled.findIndex((i) => i.id === activeId)
-      const nextIdx =
-        idx < 0
-          ? delta > 0
-            ? 0
-            : enabled.length - 1
-          : (idx + delta + enabled.length) % enabled.length
-      setActiveId(enabled[nextIdx]!.id)
-    },
-    [activeId]
+  const registerItem = useCallback(
+    (record: GlassMenuNavEntry) => navRef.current!.register(record),
+    []
   )
 
-  const activateHighlighted = useCallback((): boolean => {
-    const target = itemsRef.current.find((i) => i.id === activeId && !i.disabled)
-    if (!target) return false
-    target.trigger()
-    return true
-  }, [activeId])
+  const moveActive = useCallback(
+    (delta: -1 | 1) => {
+      setActiveId(navRef.current!.move(activeIdRef.current, delta))
+    },
+    [setActiveId]
+  )
+
+  const firstActive = useCallback(() => {
+    setActiveId(navRef.current!.firstEnabled())
+  }, [setActiveId])
+
+  const lastActive = useCallback(() => {
+    setActiveId(navRef.current!.lastEnabled())
+  }, [setActiveId])
+
+  const activateHighlighted = useCallback(
+    (): boolean => navRef.current!.activate(activeIdRef.current),
+    []
+  )
+
+  const openActiveSubmenu = useCallback(
+    (): boolean => navRef.current!.openSubmenu(activeIdRef.current),
+    []
+  )
 
   const closeAll = useCallback(() => {
     popup.setOpen(false)
@@ -124,20 +123,34 @@ export function GlassMenu({
 
   useEffect(() => {
     if (!popup.open) setActiveId(null)
-  }, [popup.open])
+  }, [popup.open, setActiveId])
 
   const value = useMemo<GlassMenuContextValue>(
     () => ({
+      rootPopup: popup,
       popup,
       activeId,
       setActiveId,
       registerItem,
-      unregisterItem,
       moveActive,
+      firstActive,
+      lastActive,
       activateHighlighted,
+      openActiveSubmenu,
       closeAll,
     }),
-    [popup, activeId, registerItem, unregisterItem, moveActive, activateHighlighted, closeAll]
+    [
+      popup,
+      activeId,
+      setActiveId,
+      registerItem,
+      moveActive,
+      firstActive,
+      lastActive,
+      activateHighlighted,
+      openActiveSubmenu,
+      closeAll,
+    ]
   )
 
   return (
@@ -164,45 +177,76 @@ export const GlassMenuTrigger = forwardRef<PublicInstance, GlassMenuTriggerProps
       setRefs(node, forwardedRef)
     }
 
-    const triggerProps: Props = {
-      ...props,
-      "aria-expanded": popup.open,
-      onMouseDown: (event: EventPayload) => {
-        onMouseDown?.(event)
-        popup.triggerPressedWhileOpen.current = popup.open
-      },
-      ...buttonProps({
-        tabIndex: props.tabIndex,
-        onKeyUp,
-        onKeyDown: (event) => {
-          onKeyDown?.(event)
-          if (event.key === "down" || event.key === "ArrowDown") {
-            event.preventDefault()
-            if (!popup.open) popup.setOpen(true)
-            else moveActive(1)
-          }
-        },
-        onClick: (event) => {
-          onClick?.(event)
-          if (popup.dismissedByOutsidePress.current) {
-            popup.dismissedByOutsidePress.current = false
-            return
-          }
-          if (popup.triggerPressedWhileOpen.current) {
-            popup.triggerPressedWhileOpen.current = false
-            popup.setOpen(false)
-            return
-          }
-          popup.setOpen(!popup.open)
-        },
-      }),
+    const handleMouseDown = (event: EventPayload) => {
+      popup.suppressNextSpaceKeyUp.current = false
+      onMouseDown?.(event)
+      popup.triggerPressedWhileOpen.current = popup.open
+    }
+
+    const handleKeyDown = (event: KeyEvent) => {
+      popup.suppressNextSpaceKeyUp.current = false
+      onKeyDown?.(event)
+      if (event.defaultPrevented) return
+      if (event.key === "down" || event.key === "ArrowDown") {
+        event.preventDefault()
+        if (!popup.open) popup.setOpen(true)
+        else moveActive(1)
+      } else if (event.key === "up" || event.key === "ArrowUp") {
+        event.preventDefault()
+        if (!popup.open) popup.setOpen(true)
+        else moveActive(-1)
+      }
+    }
+
+    const handleKeyUp = (event: KeyEvent) => {
+      if ((event.key === "space" || event.key === " ") && popup.suppressNextSpaceKeyUp.current) {
+        popup.suppressNextSpaceKeyUp.current = false
+        event.preventDefault()
+        return
+      }
+      onKeyUp?.(event)
+    }
+
+    const handleClick = (event: EventPayload) => {
+      onClick?.(event)
+      if (popup.dismissedByOutsidePress.current) {
+        popup.dismissedByOutsidePress.current = false
+        return
+      }
+      if (popup.triggerPressedWhileOpen.current) {
+        popup.triggerPressedWhileOpen.current = false
+        popup.setOpen(false)
+        return
+      }
+      popup.setOpen(!popup.open)
     }
 
     if (asChild) {
+      const triggerProps: Props = {
+        ...props,
+        "aria-expanded": popup.open,
+        onMouseDown: handleMouseDown,
+        ...buttonProps({
+          tabIndex: props.tabIndex,
+          onKeyDown: handleKeyDown,
+          onKeyUp: handleKeyUp,
+          onClick: handleClick,
+        }),
+      }
       return renderSlot({ asChild: true, children, props: triggerProps, ref, defaultTabIndex: 0 })
     }
+
     return (
-      <GlassButton ref={ref} size="lg" {...triggerProps}>
+      <GlassButton
+        ref={ref}
+        size="lg"
+        {...props}
+        aria-expanded={popup.open}
+        onMouseDown={handleMouseDown}
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+        onClick={handleClick}
+      >
         {children}
       </GlassButton>
     )
@@ -237,7 +281,15 @@ export const GlassMenuContent = forwardRef<PublicInstance, GlassMenuContentProps
     },
     ref
   ): ReactElement | null {
-    const { popup, moveActive, activateHighlighted } = useMenu("GlassMenuContent")
+    const {
+      rootPopup,
+      popup,
+      moveActive,
+      firstActive,
+      lastActive,
+      activateHighlighted,
+      openActiveSubmenu,
+    } = useMenu("GlassMenuContent")
     return (
       <GlassPopupSurface
         ref={ref}
@@ -259,14 +311,33 @@ export const GlassMenuContent = forwardRef<PublicInstance, GlassMenuContentProps
         }}
         onKeyDown={(event: KeyEvent) => {
           onKeyDown?.(event)
+          if (event.defaultPrevented) return
           if (event.key === "down" || event.key === "ArrowDown") {
             event.preventDefault()
             moveActive(1)
           } else if (event.key === "up" || event.key === "ArrowUp") {
             event.preventDefault()
             moveActive(-1)
-          } else if (isGlassActivateKey(event.key)) {
-            if (activateHighlighted()) event.preventDefault()
+          } else if (event.key === "Home" || event.key === "home") {
+            event.preventDefault()
+            firstActive()
+          } else if (event.key === "End" || event.key === "end") {
+            event.preventDefault()
+            lastActive()
+          } else if (event.key === "right" || event.key === "ArrowRight") {
+            if (openActiveSubmenu()) event.preventDefault()
+          } else if (!event.isHeld && isGlassActivateKey(event.key)) {
+            const wasRootOpen = rootPopup.isOpenRef.current
+            if (activateHighlighted()) {
+              if (
+                (event.key === "space" || event.key === " ") &&
+                wasRootOpen &&
+                !rootPopup.isOpenRef.current
+              ) {
+                rootPopup.suppressNextSpaceKeyUp.current = true
+              }
+              event.preventDefault()
+            }
           }
         }}
         {...props}
@@ -304,7 +375,7 @@ export const GlassMenuItem = forwardRef<PublicInstance, GlassMenuItemProps>(
     },
     ref
   ): ReactElement {
-    const { activeId, setActiveId, registerItem, unregisterItem, closeAll } =
+    const { activeId, setActiveId, registerItem, closeAll } =
       useMenu("GlassMenuItem")
     const { surface, appearance } = useGlassTheme()
     const [itemId] = useState(() => ++menuItemSeq)
@@ -315,10 +386,20 @@ export const GlassMenuItem = forwardRef<PublicInstance, GlassMenuItemProps>(
       if (closeOnSelect) closeAll()
     }, [closeAll, closeOnSelect, disabled, onSelect])
 
-    useEffect(() => {
-      registerItem({ id: itemId, disabled, trigger })
-      return () => unregisterItem(itemId)
-    }, [disabled, itemId, registerItem, trigger, unregisterItem])
+    const disabledRef = useRef(disabled)
+    disabledRef.current = disabled
+    const triggerRef = useRef(trigger)
+    triggerRef.current = trigger
+
+    useEffect(
+      () =>
+        registerItem({
+          id: itemId,
+          isDisabled: () => disabledRef.current,
+          trigger: () => triggerRef.current(),
+        }),
+      [itemId, registerItem]
+    )
 
     const highlighted = activeId === itemId
     const hoverBg = destructive
@@ -407,7 +488,7 @@ export const GlassMenuCheckboxItem = forwardRef<
   },
   ref
 ): ReactElement {
-  const { activeId, setActiveId, registerItem, unregisterItem, closeAll } =
+  const { activeId, setActiveId, registerItem, closeAll } =
     useMenu("GlassMenuCheckboxItem")
   const { surface, appearance } = useGlassTheme()
   const [itemId] = useState(() => ++menuItemSeq)
@@ -423,10 +504,20 @@ export const GlassMenuCheckboxItem = forwardRef<
     if (closeOnSelect) closeAll()
   }, [checked, closeAll, closeOnSelect, disabled, setChecked])
 
-  useEffect(() => {
-    registerItem({ id: itemId, disabled, trigger })
-    return () => unregisterItem(itemId)
-  }, [disabled, itemId, registerItem, trigger, unregisterItem])
+  const disabledRef = useRef(disabled)
+  disabledRef.current = disabled
+  const triggerRef = useRef(trigger)
+  triggerRef.current = trigger
+
+  useEffect(
+    () =>
+      registerItem({
+        id: itemId,
+        isDisabled: () => disabledRef.current,
+        trigger: () => triggerRef.current(),
+      }),
+    [itemId, registerItem]
+  )
 
   const highlighted = activeId === itemId
   const hoverBg =
@@ -544,7 +635,7 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
     },
     ref
   ): ReactElement {
-    const { activeId, setActiveId, registerItem, unregisterItem, closeAll } =
+    const { activeId, setActiveId, registerItem, closeAll } =
       useMenu("GlassMenuRadioItem")
     const radio = useContext(GlassMenuRadioContext)
     const { surface, appearance } = useGlassTheme()
@@ -557,10 +648,20 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
       if (closeOnSelect) closeAll()
     }, [closeAll, closeOnSelect, disabled, radio, value])
 
-    useEffect(() => {
-      registerItem({ id: itemId, disabled, trigger })
-      return () => unregisterItem(itemId)
-    }, [disabled, itemId, registerItem, trigger, unregisterItem])
+    const disabledRef = useRef(disabled)
+    disabledRef.current = disabled
+    const triggerRef = useRef(trigger)
+    triggerRef.current = trigger
+
+    useEffect(
+      () =>
+        registerItem({
+          id: itemId,
+          isDisabled: () => disabledRef.current,
+          trigger: () => triggerRef.current(),
+        }),
+      [itemId, registerItem]
+    )
 
     const highlighted = activeId === itemId
     const hoverBg =
@@ -713,6 +814,18 @@ export function GlassMenuSub({
     opening: "grow",
     tempo: parent.popup.tempo,
   })
+
+  useEffect(
+    () => parent.popup.registerChildPopup(subPopup),
+    [parent.popup, subPopup]
+  )
+
+  useEffect(() => {
+    if (!parent.popup.open && subPopup.isOpenRef.current) {
+      subPopup.setOpen(false, false)
+    }
+  }, [parent.popup.open, subPopup])
+
   const ctx = useMemo(
     () => ({ popup: subPopup, closeParent: parent.closeAll }),
     [parent.closeAll, subPopup]
@@ -733,26 +846,34 @@ export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style
   ): ReactElement {
     const sub = useContext(GlassMenuSubContext)
     if (!sub) throw new Error("GlassMenuSubTrigger must be used inside <GlassMenuSub>")
-    const menu = useMenu("GlassMenuSubTrigger")
+    const { activeId, setActiveId, registerItem } = useMenu("GlassMenuSubTrigger")
     const { surface, appearance } = useGlassTheme()
     const [itemId] = useState(() => ++menuItemSeq)
 
-    const openSub = useCallback(() => {
-      if (!disabled) sub.popup.setOpen(true)
-    }, [disabled, sub.popup])
+    const disabledRef = useRef(disabled)
+    disabledRef.current = disabled
+    const openSubRef = useRef(() => {})
+    openSubRef.current = () => {
+      if (!disabledRef.current) sub.popup.setOpen(true)
+    }
+    const closeSubRef = useRef(() => {})
+    closeSubRef.current = () => {
+      sub.popup.setOpen(false, false)
+    }
 
-    useEffect(() => {
-      menu.registerItem({
-        id: itemId,
-        disabled,
-        trigger: openSub,
-        isSubTrigger: true,
-        openSub,
-      })
-      return () => menu.unregisterItem(itemId)
-    }, [disabled, itemId, menu, openSub])
+    useEffect(
+      () =>
+        registerItem({
+          id: itemId,
+          isDisabled: () => disabledRef.current,
+          trigger: () => openSubRef.current(),
+          openSub: () => openSubRef.current(),
+          closeSub: () => closeSubRef.current(),
+        }),
+      [itemId, registerItem]
+    )
 
-    const highlighted = menu.activeId === itemId || sub.popup.open
+    const highlighted = activeId === itemId || sub.popup.open
     const hoverBg =
       appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
 
@@ -769,7 +890,7 @@ export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style
         onMouseEnter={(event: EventPayload) => {
           onMouseEnter?.(event)
           if (!disabled) {
-            menu.setActiveId(itemId)
+            setActiveId(itemId)
             sub.popup.setOpen(true)
           }
         }}
@@ -830,6 +951,7 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
       optics,
       surfaceStyle,
       style,
+      onKeyDown,
       children,
       ...props
     },
@@ -839,68 +961,86 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
     const parentMenu = useMenu("GlassMenuSubContent")
     if (!sub) throw new Error("GlassMenuSubContent must be used inside <GlassMenuSub>")
 
-    const subItemsRef = useRef<MenuActionRecord[]>([])
-    const [subActiveId, setSubActiveId] = useState<number | null>(null)
+    const navRef = useRef<GlassMenuNavigation | null>(null)
+    if (!navRef.current) navRef.current = createGlassMenuNavigation()
+    const [subActiveId, setSubActiveIdState] = useState<number | null>(null)
+    const subActiveIdRef = useRef<number | null>(null)
+    subActiveIdRef.current = subActiveId
 
-    const registerItem = useCallback((record: MenuActionRecord) => {
-      const existing = subItemsRef.current.find((i) => i.id === record.id)
-      if (existing) {
-        existing.disabled = record.disabled
-        existing.trigger = record.trigger
-      } else {
-        subItemsRef.current.push(record)
-      }
+    const setSubActiveId = useCallback((id: number | null) => {
+      navRef.current!.closeOtherSubmenus(id)
+      subActiveIdRef.current = id
+      setSubActiveIdState(id)
     }, [])
 
-    const unregisterItem = useCallback((id: number) => {
-      subItemsRef.current = subItemsRef.current.filter((i) => i.id !== id)
-    }, [])
-
-    const moveActive = useCallback(
-      (delta: number) => {
-        const enabled = subItemsRef.current.filter((i) => !i.disabled)
-        if (enabled.length === 0) return
-        const idx = enabled.findIndex((i) => i.id === subActiveId)
-        const nextIdx =
-          idx < 0
-            ? delta > 0
-              ? 0
-              : enabled.length - 1
-            : (idx + delta + enabled.length) % enabled.length
-        setSubActiveId(enabled[nextIdx]!.id)
-      },
-      [subActiveId]
+    const registerItem = useCallback(
+      (record: GlassMenuNavEntry) => navRef.current!.register(record),
+      []
     )
 
-    const activateHighlighted = useCallback((): boolean => {
-      const target = subItemsRef.current.find((i) => i.id === subActiveId && !i.disabled)
-      if (!target) return false
-      target.trigger()
-      return true
-    }, [subActiveId])
+    const moveActive = useCallback(
+      (delta: -1 | 1) => {
+        setSubActiveId(navRef.current!.move(subActiveIdRef.current, delta))
+      },
+      [setSubActiveId]
+    )
+
+    const firstActive = useCallback(() => {
+      setSubActiveId(navRef.current!.firstEnabled())
+    }, [setSubActiveId])
+
+    const lastActive = useCallback(() => {
+      setSubActiveId(navRef.current!.lastEnabled())
+    }, [setSubActiveId])
+
+    const activateHighlighted = useCallback(
+      (): boolean => navRef.current!.activate(subActiveIdRef.current),
+      []
+    )
+
+    const openActiveSubmenu = useCallback(
+      (): boolean => navRef.current!.openSubmenu(subActiveIdRef.current),
+      []
+    )
+
+    const parentCloseAll = parentMenu.closeAll
+    const rootPopup = parentMenu.rootPopup
+
+    useEffect(() => {
+      if (!sub.popup.open) {
+        setSubActiveId(null)
+      }
+    }, [setSubActiveId, sub.popup.open])
 
     const subCtx = useMemo<GlassMenuContextValue>(
       () => ({
+        rootPopup,
         popup: sub.popup,
         activeId: subActiveId,
         setActiveId: setSubActiveId,
         registerItem,
-        unregisterItem,
         moveActive,
+        firstActive,
+        lastActive,
         activateHighlighted,
+        openActiveSubmenu,
         closeAll: () => {
-          sub.popup.setOpen(false)
-          parentMenu.closeAll()
+          sub.popup.setOpen(false, false)
+          parentCloseAll()
         },
       }),
       [
+        rootPopup,
         sub.popup,
         subActiveId,
+        setSubActiveId,
         registerItem,
-        unregisterItem,
         moveActive,
+        firstActive,
+        lastActive,
         activateHighlighted,
-        parentMenu,
+        openActiveSubmenu,
+        parentCloseAll,
       ]
     )
 
@@ -910,6 +1050,7 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
           ref={ref}
           popup={sub.popup}
           role="menu"
+          priority={2}
           side={side}
           align={align}
           sideOffset={sideOffset}
@@ -925,17 +1066,37 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
             ...surfaceStyle,
           }}
           onKeyDown={(event: KeyEvent) => {
+            onKeyDown?.(event)
+            if (event.defaultPrevented) return
             if (event.key === "left" || event.key === "ArrowLeft") {
               event.preventDefault()
-              sub.popup.setOpen(false)
+              sub.popup.setOpen(false, false)
+            } else if (event.key === "right" || event.key === "ArrowRight") {
+              if (openActiveSubmenu()) event.preventDefault()
             } else if (event.key === "down" || event.key === "ArrowDown") {
               event.preventDefault()
               moveActive(1)
             } else if (event.key === "up" || event.key === "ArrowUp") {
               event.preventDefault()
               moveActive(-1)
-            } else if (isGlassActivateKey(event.key)) {
-              if (activateHighlighted()) event.preventDefault()
+            } else if (event.key === "Home" || event.key === "home") {
+              event.preventDefault()
+              firstActive()
+            } else if (event.key === "End" || event.key === "end") {
+              event.preventDefault()
+              lastActive()
+            } else if (!event.isHeld && isGlassActivateKey(event.key)) {
+              const wasRootOpen = rootPopup.isOpenRef.current
+              if (activateHighlighted()) {
+                if (
+                  (event.key === "space" || event.key === " ") &&
+                  wasRootOpen &&
+                  !rootPopup.isOpenRef.current
+                ) {
+                  rootPopup.suppressNextSpaceKeyUp.current = true
+                }
+                event.preventDefault()
+              }
             }
           }}
           {...props}

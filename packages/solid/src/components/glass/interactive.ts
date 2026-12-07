@@ -68,7 +68,8 @@ export interface GlassActionSweep {
   change?: () => unknown
 }
 
-export interface GlassActionButtonProps extends Omit<HostProps, "style" | "children"> {
+export interface GlassActionButtonProps
+  extends Omit<GlassLayerProps, "variant" | "children"> {
   onAction: () => unknown
   onActionError?: (error: unknown) => void
   pendingLabel?: JSX.Element
@@ -77,16 +78,11 @@ export interface GlassActionButtonProps extends Omit<HostProps, "style" | "child
   resetAfter?: number
   resetKey?: unknown
   icon?: JSX.Element
-  material?: GlassProps["material"]
   size?: "sm" | "md" | "lg"
   tint?: number
   accentColor?: string
   sweep?: GlassActionSweep
-  disabled?: boolean
-  optics?: GlassProps["optics"]
-  style?: StyleDesc
   children?: JSX.Element
-  ref?: Ref
 }
 
 const ACTION_METRICS = {
@@ -116,13 +112,19 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
     "children",
     "ref",
     "onClick",
+    "onKeyDown",
+    "onKeyUp",
     "onLayout",
+    "tabIndex",
+    "role",
   ])
   const theme = useGlassTheme()
   const [state, setState] = createSignal<GlassActionState>("idle")
   const [width, setWidth] = createSignal(160)
   const [bounds, setBounds] = createSignal<{ x: number; y: number; width: number; height: number }>()
   let resetTimer: ReturnType<typeof setTimeout> | undefined
+  let pending = false
+  let runId = 0
   let alive = true
   onCleanup(() => {
     alive = false
@@ -132,42 +134,56 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   let prevResetKey = local.resetKey
   createEffect(() => {
     const key = local.resetKey
-    if (key !== prevResetKey) {
+    if (key !== undefined && !Object.is(key, prevResetKey)) {
       prevResetKey = key
-      if (resetTimer !== undefined) clearTimeout(resetTimer)
+      runId += 1
+      pending = false
+      if (resetTimer !== undefined) {
+        clearTimeout(resetTimer)
+        resetTimer = undefined
+      }
       setState("idle")
     }
   })
 
   const runAction = (event: EventPayload) => {
     local.onClick?.(event)
-    if (local.disabled || state() === "pending") return
-    if (resetTimer !== undefined) clearTimeout(resetTimer)
+    if (local.disabled || pending) return
+    if (resetTimer !== undefined) {
+      clearTimeout(resetTimer)
+      resetTimer = undefined
+    }
+    const myRun = ++runId
+    pending = true
     let outcome: unknown
     try {
       outcome = local.onAction()
     } catch (err) {
+      pending = false
       setState("error")
       local.onActionError?.(err)
       return
     }
     const settleSuccess = () => {
-      if (!alive) return
+      if (!alive || myRun !== runId) return
+      pending = false
       setState("success")
       const after = local.resetAfter ?? 0
       if (after > 0) {
         resetTimer = setTimeout(() => {
-          if (alive) setState("idle")
+          if (alive && myRun === runId) setState("idle")
         }, after)
       }
     }
     if (outcome && typeof (outcome as Promise<unknown>).then === "function") {
       setState("pending")
       const work = outcome as Promise<unknown>
-      const b = bounds()
-      if (local.sweep && b) {
+      if (local.sweep) {
+        const b = bounds()
         sweepPage({
-          ...sweepFrom(b, local.sweep.from ?? "center"),
+          ...(b
+            ? sweepFrom(b, local.sweep.from ?? "center")
+            : { from: local.sweep.from ?? "center" }),
           colors: local.sweep.colors,
           work,
           change: local.sweep.change ?? (() => {}),
@@ -175,7 +191,8 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
         })
       }
       void work.then(settleSuccess, (err) => {
-        if (!alive) return
+        if (!alive || myRun !== runId) return
+        pending = false
         setState("error")
         local.onActionError?.(err)
       })
@@ -191,14 +208,25 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   const textColor = () => (mat() === "tinted" ? "#ffffff" : theme.surface.textColor)
   const behavior = buttonProps({
     get disabled() { return Boolean(local.disabled || state() === "pending") },
+    get tabIndex() { return local.tabIndex },
     onClick: runAction,
+    onKeyDown: (e) => local.onKeyDown?.(e),
+    onKeyUp: (e) => local.onKeyUp?.(e),
   })
 
   const handleLayout = (event: EventPayload) => {
     local.onLayout?.(event)
     const rect = layoutRect(event)
-    if (rect) {
-      setWidth(rect.width)
+    if (!rect) return
+    if (Math.abs(width() - rect.width) >= 0.5) setWidth(rect.width)
+    const prev = bounds()
+    if (
+      !prev ||
+      Math.abs(prev.x - rect.x) >= 0.5 ||
+      Math.abs(prev.y - rect.y) >= 0.5 ||
+      Math.abs(prev.width - rect.width) >= 0.5 ||
+      Math.abs(prev.height - rect.height) >= 0.5
+    ) {
       setBounds(rect)
     }
   }
@@ -217,81 +245,84 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
     },
     get children() {
       return [
-        jsx("div", {
-          onLayout: handleLayout,
-          style: { display: "flex", flexDirection: "row" },
-          get children() {
-            return createComponent(
-              GlassLayer,
-              mergeProps({ defaults: GLASS_OPTICS_PRESETS.button }, rest, behavior, {
-                ref(el: HostElement) { local.ref?.(el) },
-                get variant() { return mat() },
-                get material() { return mat() },
-                get tintColor() { return mat() === "tinted" ? accent() : theme.surface.clearTintColor },
-                get tintAlpha() { return local.tint ?? (mat() === "tinted" ? 0.84 : 0.08) },
-                get surfaceColor() { return mat() === "tinted" ? accent() : undefined },
-                get optics() { return local.optics },
-                get droplets(): GlassDroplet[] | undefined {
-                  if (merged()) return undefined
-                  const r = metrics().dropletRadius
-                  return [{ x: width() * 0.5 + r + 8, y: 0, radius: r, softness: 14 }]
-                },
-                get interactive() { return !local.disabled && state() !== "pending" },
-                get disabled() { return Boolean(local.disabled) },
-                get "aria-disabled"() { return Boolean(local.disabled || state() === "pending") || undefined },
-                onLayout: handleLayout,
-                get style(): StyleDesc {
-                  const m = metrics()
-                  return {
-                    display: "flex",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 8,
-                    height: m.height,
-                    paddingLeft: m.px,
-                    paddingRight: m.px,
-                    borderRadius: GLASS_RADII.pill,
-                    cursor: local.disabled || state() === "pending" ? "default" : "pointer",
-                    opacity: local.disabled ? 0.52 : 1,
-                    userSelect: "none",
-                    ...local.style,
-                  }
-                },
-                get children() {
-                  const s = state()
-                  const rawLabel =
-                    s === "pending"
-                      ? (local.pendingLabel ?? "Working...")
-                      : s === "success"
-                        ? (local.successLabel ?? "Done")
-                        : s === "error"
-                          ? (local.errorLabel ?? "Try again")
-                          : local.children
-                  const label = textOr(rawLabel, () => ({
-                    color: textColor(),
-                    fontSize: metrics().fontSize,
-                    fontWeight: "600",
-                  }))
-                  const glyph = s === "pending" ? "◌" : s === "success" ? "✓" : s === "error" ? "!" : null
-                  if (!glyph) return label
-                  return [
-                    label,
-                    jsx("text", {
-                      get style() { return { color: textColor(), fontSize: metrics().fontSize, fontWeight: "700" } },
-                      children: glyph,
-                    }),
-                  ] as unknown as JSX.Element
-                },
-              }) as GlassLayerProps
-            )
-          },
-        }),
+        createComponent(
+          GlassLayer,
+          mergeProps({ defaults: GLASS_OPTICS_PRESETS.button }, rest, behavior, {
+            ref(el: HostElement) { local.ref?.(el) },
+            get variant() { return mat() },
+            get material() { return mat() },
+            get tintColor() {
+              return rest.tintColor ?? (mat() === "tinted" ? accent() : theme.surface.clearTintColor)
+            },
+            get tintAlpha() {
+              return rest.tintAlpha ?? local.tint ?? (mat() === "tinted" ? 0.84 : 0.08)
+            },
+            get surfaceColor() {
+              return rest.surfaceColor ?? (mat() === "tinted" ? accent() : undefined)
+            },
+            get optics() { return local.optics },
+            get droplets(): GlassDroplet[] | undefined {
+              if (merged()) return undefined
+              const r = metrics().dropletRadius
+              return [{ x: width() * 0.5 + r + 8, y: 0, radius: r, softness: 14 }]
+            },
+            get interactive() { return !local.disabled && state() !== "pending" },
+            get disabled() { return Boolean(local.disabled) },
+            get role() { return local.role ?? "button" },
+            get tabIndex() {
+              return local.disabled || state() === "pending" ? -1 : (local.tabIndex ?? 0)
+            },
+            get "aria-disabled"() { return Boolean(local.disabled || state() === "pending") || undefined },
+            onLayout: handleLayout,
+            get style(): StyleDesc {
+              const m = metrics()
+              return {
+                display: "flex",
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                height: m.height,
+                paddingLeft: m.px,
+                paddingRight: m.px,
+                borderRadius: GLASS_RADII.pill,
+                cursor: local.disabled || state() === "pending" ? "default" : "pointer",
+                opacity: local.disabled ? 0.52 : 1,
+                userSelect: "none",
+                ...local.style,
+              }
+            },
+            get children() {
+              const s = state()
+              const rawLabel =
+                s === "pending"
+                  ? (local.pendingLabel ?? "Working...")
+                  : s === "success"
+                    ? (local.successLabel ?? "Done")
+                    : s === "error"
+                      ? (local.errorLabel ?? "Try again")
+                      : local.children
+              const label = textOr(rawLabel, () => ({
+                color: textColor(),
+                fontSize: metrics().fontSize,
+                fontWeight: "600",
+              }))
+              const glyph = s === "pending" ? "◌" : s === "success" ? "✓" : s === "error" ? "!" : null
+              if (!glyph) return label
+              return [
+                label,
+                jsx("text", {
+                  get style() { return { color: textColor(), fontSize: metrics().fontSize, fontWeight: "700" } },
+                  children: glyph,
+                }),
+              ] as unknown as JSX.Element
+            },
+          }) as GlassLayerProps
+        ),
         createComponent(SolidShow, {
           get when() { return !merged() },
           get children() {
             const m = metrics()
-            const r = m.dropletRadius
             return jsx("div", {
               get style(): StyleDesc {
                 const mm = metrics()
@@ -469,6 +500,14 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
   const mat = () => props.material ?? "clear"
   const hoverBg = () =>
     theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+  const showPopup = () => query().trim().length > 0 || (focused() && hits().length > 0)
+  const chipButton = buttonProps({ onClick: () => selectLayer(null) })
+  const clearButton = buttonProps({
+    onClick() {
+      setQuery("")
+      props.onQueryChange?.("")
+    },
+  })
 
   return jsx("div", {
     onMouseEnter: () => setHovered(true),
@@ -520,35 +559,37 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                     createComponent(SolidShow, {
                       get when() { return activeLayer() !== null },
                       get children() {
-                        return jsx("div", {
-                          role: "button",
-                          tabIndex: 0,
-                          onClick: () => selectLayer(null),
-                          get style(): StyleDesc {
-                            return {
-                              display: "flex",
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              paddingLeft: 8,
-                              paddingRight: 8,
-                              height: 24,
-                              borderRadius: GLASS_RADII.pill,
-                              backgroundColor: hoverBg(),
-                              cursor: "pointer",
-                            }
-                          },
-                          get children() {
-                            return jsx("text", {
-                              get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
-                              get children() { return `${activeLayer()!.label} ✕` },
-                            })
-                          },
-                        })
+                        return jsx(
+                          "div",
+                          mergeProps(chipButton, {
+                            get style(): StyleDesc {
+                              return {
+                                display: "flex",
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 4,
+                                paddingLeft: 8,
+                                paddingRight: 8,
+                                height: 24,
+                                borderRadius: GLASS_RADII.pill,
+                                backgroundColor: hoverBg(),
+                                cursor: "pointer",
+                              }
+                            },
+                            get children() {
+                              return jsx("text", {
+                                get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
+                                get children() { return `${activeLayer()!.label} ✕` },
+                              })
+                            },
+                          }) as Record<string, unknown>
+                        )
                       },
                     }),
                     jsx("input", {
                       ref(el: HostElement) { props.ref?.(el) },
+                      role: "combobox",
+                      get "aria-expanded"() { return showPopup() },
                       get "aria-label"() { return props.label ?? "Search" },
                       get value() { return query() },
                       get placeholder() { return props.placeholder ?? "Search..." },
@@ -568,7 +609,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                         } else if (event.key === "up" || event.key === "ArrowUp") {
                           event.preventDefault()
                           if (list.length > 0) setHighlightedIndex((i) => (i - 1 + list.length) % list.length)
-                        } else if (event.key === "enter") {
+                        } else if (event.key === "enter" && !event.isHeld) {
                           const chosen = list[highlightedIndex()]
                           if (chosen) {
                             event.preventDefault()
@@ -595,36 +636,36 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
               createComponent(SolidShow, {
                 get when() { return query().length > 0 },
                 get children() {
-                  return createComponent(GlassLayer, {
-                    defaults: GLASS_OPTICS_PRESETS.button,
-                    get variant() { return mat() },
-                    get material() { return mat() },
-                    cohesion: 12,
-                    cohesionGroup,
-                    interactive: true,
-                    role: "button",
-                    "aria-label": "Clear search",
-                    tabIndex: 0,
-                    onClick() {
-                      setQuery("")
-                      props.onQueryChange?.("")
-                    },
-                    style: {
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      width: 32,
-                      height: 32,
-                      borderRadius: GLASS_RADII.pill,
-                      cursor: "pointer",
-                    },
-                    get children() {
-                      return jsx("text", {
-                        get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
-                        children: "✕",
-                      })
-                    },
-                  })
+                  return createComponent(
+                    GlassLayer,
+                    mergeProps(
+                      { defaults: GLASS_OPTICS_PRESETS.button },
+                      clearButton,
+                      {
+                        get variant() { return mat() },
+                        get material() { return mat() },
+                        cohesion: 12,
+                        cohesionGroup,
+                        interactive: true,
+                        "aria-label": "Clear search",
+                        style: {
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          width: 32,
+                          height: 32,
+                          borderRadius: GLASS_RADII.pill,
+                          cursor: "pointer",
+                        },
+                        get children() {
+                          return jsx("text", {
+                            get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
+                            children: "✕",
+                          })
+                        },
+                      }
+                    ) as GlassLayerProps
+                  )
                 },
               }),
             ] as unknown as JSX.Element
@@ -640,37 +681,43 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                   get each() { return props.layers },
                   children: (layer) => {
                     const selected = () => activeLayerValue() === layer.value
-                    return createComponent(GlassLayer, {
-                      defaults: GLASS_OPTICS_PRESETS.button,
-                      get variant() { return selected() ? "tinted" : mat() },
-                      get material() { return selected() ? "tinted" : mat() },
-                      cohesion: 12,
-                      cohesionGroup,
-                      interactive: true,
-                      role: "button",
-                      tabIndex: 0,
+                    const pillBehavior = buttonProps({
                       onClick: () => selectLayer(selected() ? null : layer.value),
-                      style: {
-                        display: "flex",
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        height: 30,
-                        paddingLeft: 12,
-                        paddingRight: 12,
-                        borderRadius: GLASS_RADII.pill,
-                        cursor: "pointer",
-                      },
-                      get children() {
-                        return [
-                          layer.icon,
-                          jsx("text", {
-                            get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
-                            children: layer.label,
-                          }),
-                        ] as unknown as JSX.Element
-                      },
                     })
+                    return createComponent(
+                      GlassLayer,
+                      mergeProps(
+                        { defaults: GLASS_OPTICS_PRESETS.button },
+                        pillBehavior,
+                        {
+                          get variant() { return selected() ? "tinted" : mat() },
+                          get material() { return selected() ? "tinted" : mat() },
+                          cohesion: 12,
+                          cohesionGroup,
+                          interactive: true,
+                          style: {
+                            display: "flex",
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                            height: 30,
+                            paddingLeft: 12,
+                            paddingRight: 12,
+                            borderRadius: GLASS_RADII.pill,
+                            cursor: "pointer",
+                          },
+                          get children() {
+                            return [
+                              layer.icon,
+                              jsx("text", {
+                                get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
+                                children: layer.label,
+                              }),
+                            ] as unknown as JSX.Element
+                          },
+                        }
+                      ) as GlassLayerProps
+                    )
                   },
                 })
               },
@@ -678,7 +725,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
           },
         }),
         createComponent(SolidShow, {
-          get when() { return query().trim().length > 0 || (focused() && hits().length > 0) },
+          get when() { return showPopup() },
           get children() {
             return jsx("anchored", {
               side: "bottom",
@@ -688,7 +735,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
               snapMargin: 8,
               deferred: true,
               priority: 1,
-              occlude: false,
+              occlude: true,
               style: { backgroundColor: "transparent" },
               get children() {
                 return createComponent(GlassLayer, {
@@ -696,6 +743,8 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                   variant: "clear",
                   material: "clear",
                   bendMode: "radial",
+                  role: "listbox",
+                  get "aria-label"() { return props.label ?? "Search results" },
                   cohesion: 12,
                   cohesionGroup,
                   get style(): StyleDesc {
@@ -799,7 +848,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
 export type GlassSlideState = "idle" | "dragging" | "pending" | "success" | "error"
 export type GlassSlideSize = "sm" | "md" | "lg" | "xl" | "compact"
 
-export interface GlassSlideToConfirmProps {
+export interface GlassSlideToConfirmProps extends Omit<GlassProps, "children" | "variant" | "mirror"> {
   children: string
   onConfirm: () => unknown
   onConfirmError?: (error: unknown) => void
@@ -830,6 +879,33 @@ const SLIDE_METRICS = {
 } as const
 
 export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "children",
+    "onConfirm",
+    "onConfirmError",
+    "pendingLabel",
+    "successLabel",
+    "errorLabel",
+    "threshold",
+    "resetAfter",
+    "hint",
+    "shimmer",
+    "icon",
+    "size",
+    "fill",
+    "fillColor",
+    "mirror",
+    "disabled",
+    "style",
+    "tabIndex",
+    "role",
+    "ref",
+    "onLayout",
+    "onMouseDown",
+    "onMouseMove",
+    "onMouseUp",
+    "onKeyDown",
+  ])
   const theme = useGlassTheme()
   const [state, setState] = createSignal<GlassSlideState>("idle")
   const [progress, setProgress] = createSignal(0)
@@ -843,31 +919,40 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
     setGlassSweepPull(0)
   })
 
-  const metrics = () => SLIDE_METRICS[props.size ?? "md"]
+  createEffect(() => {
+    if (local.disabled && drag.isActive()) {
+      drag.cancel()
+      setProgress(0)
+      setGlassSweepPull(0)
+      setState("idle")
+    }
+  })
+
+  const metrics = () => SLIDE_METRICS[local.size ?? "md"]
   const travelWidth = () => {
     const m = metrics()
     return Math.max(1, trackWidth() - m.thumbSize - m.pad * 2)
   }
-  const threshold = () => props.threshold ?? 0.9
-  const locked = () => Boolean(props.disabled) || state() === "pending" || state() === "success"
+  const threshold = () => local.threshold ?? 0.9
+  const locked = () => Boolean(local.disabled) || state() === "pending" || state() === "success"
 
   const triggerConfirm = () => {
     if (state() === "pending" || state() === "success") return
     setGlassSweepPull(0)
     let res: unknown
     try {
-      res = props.onConfirm()
+      res = local.onConfirm()
     } catch (err) {
       setProgress(0)
       setState("error")
-      props.onConfirmError?.(err)
+      local.onConfirmError?.(err)
       return
     }
     const handleSuccess = () => {
       if (!alive) return
       setProgress(1)
       setState("success")
-      const after = props.resetAfter ?? 0
+      const after = local.resetAfter ?? 0
       if (after > 0) {
         resetTimer = setTimeout(() => {
           if (alive) {
@@ -884,7 +969,7 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
         if (!alive) return
         setProgress(0)
         setState("error")
-        props.onConfirmError?.(err)
+        local.onConfirmError?.(err)
       })
       return
     }
@@ -903,175 +988,187 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
     }
   }
 
-  return createComponent(GlassLayer, {
-    ref(el: HostElement) { props.ref?.(el) },
-    defaults: GLASS_OPTICS_PRESETS.slideTrack,
-    variant: "clear",
-    material: "clear",
-    get disabled() { return props.disabled },
-    role: "slider",
-    get "aria-label"() { return props.children },
-    "aria-valuemin": 0,
-    "aria-valuemax": 100,
-    get "aria-valuenow"() { return Math.round(progress() * 100) },
-    get "aria-disabled"() { return props.disabled || undefined },
-    get tabIndex() { return props.disabled ? -1 : (props.tabIndex ?? 0) },
-    onLayout(e: EventPayload & { width?: number }) {
-      if (typeof e.width === "number" && e.width > 0) setTrackWidth(e.width)
-    },
-    onMouseDown(e: EventPayload) {
-      if (locked() || e.button !== 0 || typeof e.x !== "number") return
-      drag.start(e.x, progress())
-      setState("dragging")
-    },
-    onMouseMove(e: EventPayload) {
-      if (locked() || !drag.isActive() || typeof e.x !== "number") return
-      const next = drag.move(e.x, travelWidth())
-      if (next === undefined) return
-      setProgress(next)
-      setGlassSweepPull(next)
-      if (next >= 0.995) {
-        drag.cancel()
-        triggerConfirm()
-      }
-    },
-    onMouseUp: finishDrag,
-    onMouseLeave: finishDrag,
-    onKeyDown(event: KeyEvent) {
-      if (locked()) return
-      if (event.key === "right" || event.key === "ArrowRight") {
-        event.preventDefault()
-        const next = Math.min(1, progress() + 0.25)
+  return createComponent(
+    GlassLayer,
+    mergeProps({ defaults: GLASS_OPTICS_PRESETS.slideTrack }, rest, {
+      ref(el: HostElement) { local.ref?.(el) },
+      variant: "clear" as const,
+      material: "clear" as const,
+      get disabled() { return local.disabled },
+      get role() { return local.role ?? "slider" },
+      get "aria-label"() { return rest["aria-label"] ?? local.children },
+      "aria-valuemin": 0,
+      "aria-valuemax": 100,
+      get "aria-valuenow"() { return Math.round(progress() * 100) },
+      get "aria-disabled"() { return local.disabled || undefined },
+      get tabIndex() { return local.disabled ? -1 : (local.tabIndex ?? 0) },
+      onLayout(e: EventPayload & { width?: number }) {
+        local.onLayout?.(e)
+        if (typeof e.width === "number" && e.width > 0) setTrackWidth(e.width)
+      },
+      onMouseDown(e: EventPayload) {
+        local.onMouseDown?.(e)
+        if (locked() || e.button !== 0 || typeof e.x !== "number") return
+        drag.start(e.x, progress())
+        setState("dragging")
+      },
+      onMouseMove(e: EventPayload) {
+        local.onMouseMove?.(e)
+        if (locked() || !drag.isActive() || typeof e.x !== "number") return
+        const next = drag.move(e.x, travelWidth())
+        if (next === undefined) return
         setProgress(next)
         setGlassSweepPull(next)
-        if (next >= threshold()) triggerConfirm()
-      } else if (event.key === "left" || event.key === "ArrowLeft" || event.key === "home") {
-        event.preventDefault()
-        setProgress(0)
-        setGlassSweepPull(0)
-        setState("idle")
-      } else if (event.key === "end" || isGlassActivateKey(event.key)) {
-        event.preventDefault()
-        triggerConfirm()
-      }
-    },
-    get style(): StyleDesc {
-      const m = metrics()
-      return {
-        position: "relative",
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        width: 280,
-        height: m.height,
-        borderRadius: GLASS_RADII.slideTrack,
-        cursor: locked() ? "default" : "pointer",
-        opacity: props.disabled ? 0.5 : 1,
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      const showFill = () => (props.fill ?? true) || state() === "success"
-      const thumbLeft = () => metrics().pad + progress() * travelWidth()
-      const displayLabel = () => {
-        const s = state()
-        if (s === "pending") return props.pendingLabel ?? "Confirming..."
-        if (s === "success") return props.successLabel ?? "Confirmed"
-        if (s === "error") return props.errorLabel ?? "Failed — slide again"
-        return props.children
-      }
-      return [
-        createComponent(SolidShow, {
-          get when() { return showFill() },
-          get children() {
-            return jsx("div", {
-              get style(): StyleDesc {
-                const m = metrics()
-                const s = state()
-                return {
-                  position: "absolute",
-                  left: m.pad,
-                  top: m.pad,
-                  width: s === "success" ? trackWidth() - m.pad * 2 : Math.max(m.thumbSize, thumbLeft() + m.thumbSize - m.pad),
-                  height: m.thumbSize,
-                  borderRadius: GLASS_RADII.pill,
-                  backgroundColor: props.fillColor ?? "#3291FF",
-                  opacity: s === "success" ? 0.92 : Math.max(0.18, progress() * 0.85),
-                  pointerEvents: "none",
-                }
-              },
-            })
-          },
-        }),
-        jsx("text", {
-          get style(): StyleDesc {
-            return {
-              color: state() === "success" ? "#ffffff" : theme.surface.textColor,
-              fontSize: metrics().fontSize,
-              fontWeight: "600",
-            }
-          },
-          get children() { return displayLabel() },
-        }),
-        createComponent(SolidShow, {
-          get when() { return state() !== "success" },
-          get children() {
-            return jsx("div", {
-              get style(): StyleDesc {
-                const m = metrics()
-                return {
-                  position: "absolute",
-                  left: thumbLeft(),
-                  top: m.pad,
-                  width: m.thumbSize,
-                  height: m.thumbSize,
-                  pointerEvents: "none",
-                }
-              },
-              get children() {
-                return createComponent(GlassLayer, {
-                  defaults: GLASS_OPTICS_PRESETS.thumb,
-                  variant: "lens",
-                  bendMode: "bezel",
-                  get mirror() { return props.mirror ? 1.25 : 0.4 },
-                  get motionPosition() { return { x: thumbLeft(), y: metrics().pad } },
-                  get pressed() { return state() === "dragging" },
-                  get disabled() { return props.disabled },
-                  interactive: false,
-                  get style(): StyleDesc {
-                    const m = metrics()
-                    return {
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      width: m.thumbSize,
-                      height: m.thumbSize,
-                      borderRadius: GLASS_RADII.thumb,
-                      pointerEvents: "none",
-                    }
-                  },
-                  get children() {
-                    if (state() === "pending") {
-                      return jsx("text", {
+        if (next >= 0.995) {
+          drag.cancel()
+          triggerConfirm()
+        }
+      },
+      onMouseUp(e: EventPayload) {
+        local.onMouseUp?.(e)
+        if (e.button !== undefined && e.button !== 0) return
+        finishDrag()
+      },
+      onKeyDown(event: KeyEvent) {
+        local.onKeyDown?.(event)
+        if (locked() || event.defaultPrevented) return
+        if (event.key === "right" || event.key === "ArrowRight") {
+          event.preventDefault()
+          const next = Math.min(1, progress() + 0.25)
+          setProgress(next)
+          setGlassSweepPull(next)
+          if (next >= threshold()) triggerConfirm()
+        } else if (event.key === "left" || event.key === "ArrowLeft" || event.key === "home" || event.key === "Home") {
+          event.preventDefault()
+          setProgress(0)
+          setGlassSweepPull(0)
+          setState("idle")
+        } else if (
+          (event.key === "end" || event.key === "End" || isGlassActivateKey(event.key)) &&
+          !event.isHeld
+        ) {
+          event.preventDefault()
+          triggerConfirm()
+        }
+      },
+      get style(): StyleDesc {
+        const m = metrics()
+        return {
+          position: "relative",
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 280,
+          height: m.height,
+          borderRadius: GLASS_RADII.slideTrack,
+          cursor: locked() ? "default" : "pointer",
+          opacity: local.disabled ? 0.5 : 1,
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        const showFill = () => (local.fill ?? true) || state() === "success"
+        const thumbLeft = () => metrics().pad + progress() * travelWidth()
+        const displayLabel = () => {
+          const s = state()
+          if (s === "pending") return local.pendingLabel ?? "Confirming..."
+          if (s === "success") return local.successLabel ?? "Confirmed"
+          if (s === "error") return local.errorLabel ?? "Failed — slide again"
+          return local.children
+        }
+        return [
+          createComponent(SolidShow, {
+            get when() { return showFill() },
+            get children() {
+              return jsx("div", {
+                get style(): StyleDesc {
+                  const m = metrics()
+                  const s = state()
+                  return {
+                    position: "absolute",
+                    left: m.pad,
+                    top: m.pad,
+                    width: s === "success" ? trackWidth() - m.pad * 2 : Math.max(m.thumbSize, thumbLeft() + m.thumbSize - m.pad),
+                    height: m.thumbSize,
+                    borderRadius: GLASS_RADII.pill,
+                    backgroundColor: local.fillColor ?? "#3291FF",
+                    opacity: s === "success" ? 0.92 : Math.max(0.18, progress() * 0.85),
+                    pointerEvents: "none",
+                  }
+                },
+              })
+            },
+          }),
+          jsx("text", {
+            get style(): StyleDesc {
+              return {
+                color: state() === "success" ? "#ffffff" : theme.surface.textColor,
+                fontSize: metrics().fontSize,
+                fontWeight: "600",
+              }
+            },
+            get children() { return displayLabel() },
+          }),
+          createComponent(SolidShow, {
+            get when() { return state() !== "success" },
+            get children() {
+              return jsx("div", {
+                get style(): StyleDesc {
+                  const m = metrics()
+                  return {
+                    position: "absolute",
+                    left: thumbLeft(),
+                    top: m.pad,
+                    width: m.thumbSize,
+                    height: m.thumbSize,
+                    pointerEvents: "none",
+                  }
+                },
+                get children() {
+                  return createComponent(GlassLayer, {
+                    defaults: GLASS_OPTICS_PRESETS.thumb,
+                    variant: "lens",
+                    bendMode: "bezel",
+                    get mirror() { return local.mirror ? 1.25 : 0.4 },
+                    get motionPosition() { return { x: thumbLeft(), y: metrics().pad } },
+                    get pressed() { return state() === "dragging" },
+                    get disabled() { return local.disabled },
+                    interactive: false,
+                    get style(): StyleDesc {
+                      const m = metrics()
+                      return {
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        width: m.thumbSize,
+                        height: m.thumbSize,
+                        borderRadius: GLASS_RADII.thumb,
+                        pointerEvents: "none",
+                      }
+                    },
+                    get children() {
+                      if (state() === "pending") {
+                        return jsx("text", {
+                          get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
+                          children: "◌",
+                        })
+                      }
+                      return local.icon ?? jsx("text", {
                         get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
-                        children: "◌",
+                        children: "›",
                       })
-                    }
-                    return props.icon ?? jsx("text", {
-                      get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
-                      children: "›",
-                    })
-                  },
-                })
-              },
-            })
-          },
-        }),
-      ] as unknown as JSX.Element
-    },
-  })
+                    },
+                  })
+                },
+              })
+            },
+          }),
+        ] as unknown as JSX.Element
+      },
+    }) as GlassLayerProps
+  )
 }
 
 // ── GlassAccordion ───────────────────────────────────────────────────
@@ -1233,19 +1330,22 @@ export function GlassAccordion(props: GlassAccordionProps): JSX.Element {
 }
 
 export function GlassAccordionList(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
   const acc = accordionContext("GlassAccordionList")
-  return jsx("div", {
-    ...props,
-    get style(): StyleDesc {
-      return {
-        display: "flex",
-        flexDirection: "column",
-        gap: acc.variant() === "pills" ? 12 : 4,
-        ...props.style,
-      }
-    },
-    get children() { return props.children },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        return {
+          display: "flex",
+          flexDirection: "column",
+          gap: acc.variant() === "pills" ? 12 : 4,
+          ...local.style,
+        }
+      },
+      get children() { return local.children },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassAccordionItem(props: HostProps & { value: string; disabled?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
@@ -1287,142 +1387,172 @@ export function GlassAccordionItem(props: HostProps & { value: string; disabled?
 }
 
 export function GlassAccordionTrigger(props: HostProps & { children?: JSX.Element; ref?: Ref }): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "ref",
+    "role",
+    "tabIndex",
+    "onClick",
+    "onKeyDown",
+    "style",
+    "children",
+  ])
   const acc = accordionContext("GlassAccordionTrigger")
   const item = accordionItemContext("GlassAccordionTrigger")
   const theme = useGlassTheme()
   const [el, setEl] = createSignal<HostElement>()
   onCleanup(acc.registerItem({ value: item.value, disabled: item.disabled, instance: el }))
 
-  return jsx("div", {
-    ref(node: HostElement) {
-      setEl(node)
-      props.ref?.(node)
-    },
-    role: "button",
-    get "aria-expanded"() { return item.isOpen() },
-    get "aria-disabled"() { return item.disabled() || undefined },
-    get tabIndex() { return item.disabled() ? -1 : 0 },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      if (!item.disabled()) acc.toggleItem(item.value)
-    },
-    onKeyDown(event: KeyEvent) {
-      props.onKeyDown?.(event)
-      if (event.defaultPrevented || item.disabled()) return
-      if (acc.focusTrigger(item.value, event.key)) event.preventDefault()
-      else if (isGlassActivateKey(event.key)) {
-        event.preventDefault()
-        acc.toggleItem(item.value)
-      }
-    },
-    get style(): StyleDesc {
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        height: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-        cursor: item.disabled() ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      return [
-        textOr(props.children, () => ({
-          color: theme.surface.textColor,
-          fontSize: 15,
-          fontWeight: "600",
-        })),
-        jsx("text", {
-          get style() { return { color: theme.surface.mutedTextColor, fontSize: 14, fontWeight: "600" } },
-          get children() { return item.isOpen() ? "−" : "+" },
-        }),
-      ] as unknown as JSX.Element
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      ref(node: HostElement) {
+        setEl(node)
+        local.ref?.(node)
+      },
+      get role() { return local.role ?? "button" },
+      get "aria-expanded"() { return item.isOpen() },
+      get "aria-disabled"() { return item.disabled() || undefined },
+      get tabIndex() { return item.disabled() ? -1 : (local.tabIndex ?? 0) },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        if (!item.disabled() && !(e as { defaultPrevented?: boolean }).defaultPrevented) {
+          acc.toggleItem(item.value)
+        }
+      },
+      onKeyDown(event: KeyEvent) {
+        local.onKeyDown?.(event)
+        if (event.defaultPrevented || item.disabled()) return
+        if (acc.focusTrigger(item.value, event.key)) event.preventDefault()
+        else if (!event.isHeld && isGlassActivateKey(event.key)) {
+          event.preventDefault()
+          acc.toggleItem(item.value)
+        }
+      },
+      get style(): StyleDesc {
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          height: 52,
+          paddingLeft: 18,
+          paddingRight: 18,
+          cursor: item.disabled() ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        return [
+          textOr(local.children, () => ({
+            color: theme.surface.textColor,
+            fontSize: 15,
+            fontWeight: "600",
+          })),
+          jsx("text", {
+            get style() { return { color: theme.surface.mutedTextColor, fontSize: 14, fontWeight: "600" } },
+            get children() { return item.isOpen() ? "−" : "+" },
+          }),
+        ] as unknown as JSX.Element
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassAccordionContent(props: HostProps & { keepMounted?: boolean; children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["keepMounted", "style", "children"])
   const acc = accordionContext("GlassAccordionContent")
   const item = accordionItemContext("GlassAccordionContent")
   const theme = useGlassTheme()
-  const keep = () => props.keepMounted ?? acc.keepMounted()
+  const keep = () => local.keepMounted ?? acc.keepMounted()
   return createComponent(SolidShow, {
     get when() { return item.isOpen() || keep() },
     get children() {
-      return jsx("div", {
-        get style(): StyleDesc {
-          return {
-            display: item.isOpen() ? "flex" : "none",
-            flexDirection: "column",
-            gap: 10,
-            paddingLeft: 18,
-            paddingRight: 18,
-            paddingBottom: 18,
-            ...props.style,
-          }
-        },
-        get children() {
-          return textOr(props.children, () => ({
-            color: theme.surface.mutedTextColor,
-            fontSize: 14,
-          }))
-        },
-      })
+      return jsx(
+        "div",
+        mergeProps(rest, {
+          get style(): StyleDesc {
+            return {
+              display: item.isOpen() ? "flex" : "none",
+              flexDirection: "column",
+              gap: 10,
+              paddingLeft: 18,
+              paddingRight: 18,
+              paddingBottom: 18,
+              ...local.style,
+            }
+          },
+          get children() {
+            return textOr(local.children, () => ({
+              color: theme.surface.mutedTextColor,
+              fontSize: 14,
+            }))
+          },
+        }) as Record<string, unknown>
+      )
     },
   })
 }
 
 export function GlassAccordionPrevious(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["onClick", "style", "children", "aria-label"])
   const acc = accordionContext("GlassAccordionPrevious")
   const item = accordionItemContext("GlassAccordionPrevious")
   return createComponent(
     GlassButton,
-    mergeProps(props, {
+    mergeProps(rest, {
       size: "sm" as const,
-      "aria-label": "Previous",
-      onClick: () => acc.openAdjacent(item.value, -1),
-      get style(): StyleDesc {
-        return { width: 34, paddingLeft: 0, paddingRight: 0, ...props.style }
+      get "aria-label"() { return local["aria-label"] ?? "Previous" },
+      onClick(event: EventPayload) {
+        local.onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.openAdjacent(item.value, -1)
       },
-      get children() { return props.children ?? "‹" },
+      get style(): StyleDesc {
+        return { width: 34, paddingLeft: 0, paddingRight: 0, ...local.style }
+      },
+      get children() { return local.children ?? "‹" },
     }) as GlassButtonProps
   )
 }
 
 export function GlassAccordionNext(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["onClick", "style", "children", "aria-label"])
   const acc = accordionContext("GlassAccordionNext")
   const item = accordionItemContext("GlassAccordionNext")
   return createComponent(
     GlassButton,
-    mergeProps(props, {
+    mergeProps(rest, {
       size: "sm" as const,
-      "aria-label": "Next",
-      onClick: () => acc.openAdjacent(item.value, 1),
-      get style(): StyleDesc {
-        return { width: 34, paddingLeft: 0, paddingRight: 0, ...props.style }
+      get "aria-label"() { return local["aria-label"] ?? "Next" },
+      onClick(event: EventPayload) {
+        local.onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.openAdjacent(item.value, 1)
       },
-      get children() { return props.children ?? "›" },
+      get style(): StyleDesc {
+        return { width: 34, paddingLeft: 0, paddingRight: 0, ...local.style }
+      },
+      get children() { return local.children ?? "›" },
     }) as GlassButtonProps
   )
 }
 
 export function GlassAccordionClose(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["onClick", "style", "children", "aria-label"])
   const acc = accordionContext("GlassAccordionClose")
   const item = accordionItemContext("GlassAccordionClose")
   return createComponent(
     GlassButton,
-    mergeProps(props, {
+    mergeProps(rest, {
       size: "sm" as const,
-      "aria-label": "Close",
-      onClick: () => acc.toggleItem(item.value),
-      get style(): StyleDesc {
-        return { width: 34, paddingLeft: 0, paddingRight: 0, ...props.style }
+      get "aria-label"() { return local["aria-label"] ?? "Close" },
+      onClick(event: EventPayload) {
+        local.onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.toggleItem(item.value)
       },
-      get children() { return props.children ?? "✕" },
+      get style(): StyleDesc {
+        return { width: 34, paddingLeft: 0, paddingRight: 0, ...local.style }
+      },
+      get children() { return local.children ?? "✕" },
     }) as GlassButtonProps
   )
 }

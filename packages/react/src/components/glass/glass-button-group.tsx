@@ -13,6 +13,7 @@ import {
   glassGroupDirection,
   isGlassActivateKey,
   nextGlassGroupIndex,
+  claimGlassKeyActivation,
 } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
@@ -236,25 +237,34 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
     const instanceRef = useRef<PublicInstance | null>(null)
 
     const isDisabled = Boolean(group?.disabled || disabledProp)
+    const disabledRef = useRef(isDisabled)
+    disabledRef.current = isDisabled
+    const registerItem = group?.registerItem
+    const unregisterItem = group?.unregisterItem
+
     const size = group?.size ?? "md"
     const metrics = GROUP_METRICS[size]
     const orientation = group?.orientation ?? "horizontal"
 
     useEffect(() => {
-      if (!group) return
-      group.registerItem({ id: itemId, disabled: isDisabled, instance: instanceRef.current })
-      return () => group.unregisterItem(itemId)
-    }, [group, itemId, isDisabled])
+      if (!registerItem || !unregisterItem) return
+      registerItem({ id: itemId, disabled: disabledRef.current, instance: instanceRef.current })
+      return () => unregisterItem(itemId)
+    }, [itemId, registerItem, unregisterItem])
+
+    useEffect(() => {
+      registerItem?.({ id: itemId, disabled: isDisabled, instance: instanceRef.current })
+    }, [isDisabled, itemId, registerItem])
 
     const handleRef = useCallback(
       (node: PublicInstance | null) => {
         instanceRef.current = node
-        if (group && node) {
-          group.registerItem({ id: itemId, disabled: isDisabled, instance: node })
+        if (registerItem && node) {
+          registerItem({ id: itemId, disabled: disabledRef.current, instance: node })
         }
         setRefs(node, forwardedRef)
       },
-      [forwardedRef, group, isDisabled, itemId]
+      [forwardedRef, itemId, registerItem]
     )
 
     const showReveal = Boolean(reveal && (hovered || focused))
@@ -349,8 +359,15 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
           event.preventDefault()
           return
         }
-        if (!isDisabled && event.key === "enter" && !event.isHeld) {
-          onClick?.(event as unknown as EventPayload)
+        if (asChild) return
+        if (
+          onClick &&
+          !isDisabled &&
+          event.key === "enter" &&
+          !event.isHeld &&
+          claimGlassKeyActivation(event)
+        ) {
+          onClick(event as unknown as EventPayload)
         }
         if (!isDisabled && event.key === "space") {
           event.preventDefault()
@@ -358,8 +375,16 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
       },
       onKeyUp: (event: KeyEvent) => {
         onKeyUp?.(event)
-        if (!isDisabled && !event.defaultPrevented && isGlassActivateKey(event.key) && event.key !== "enter") {
-          onClick?.(event as unknown as EventPayload)
+        if (asChild) return
+        if (
+          onClick &&
+          !isDisabled &&
+          !event.defaultPrevented &&
+          isGlassActivateKey(event.key) &&
+          event.key !== "enter" &&
+          claimGlassKeyActivation(event)
+        ) {
+          onClick(event as unknown as EventPayload)
         }
       },
     }

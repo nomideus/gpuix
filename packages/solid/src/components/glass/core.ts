@@ -4,6 +4,7 @@
 
 import {
   For,
+  children as solidChildren,
   createComponent,
   createContext,
   createEffect,
@@ -48,7 +49,7 @@ import type {
   GlassTempo,
 } from "@gpuix/native/glass"
 import type { GlassDroplet, GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
-import type { HostElement } from "../../host.js"
+import { isHostElement, setHostProperty, type HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
 import { jsx } from "../../jsx-runtime.js"
 import { buttonProps } from "../button.js"
@@ -226,6 +227,8 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
   )
   return jsx(
     "glass",
+    // A function source keeps the key set live: `spread` re-reads it when the
+    // resolved props change.
     mergeProps(() => resolved().props, {
       get droplets() { return resolved().props.droplets },
       get blur() { return resolved().props.blur },
@@ -269,6 +272,8 @@ const SIZE_STYLES: Record<
   xl: { height: 64, paddingLeft: 28, paddingRight: 28, fontSize: 18, gap: 12 },
 }
 
+const asChildBaseStyles = new WeakMap<HostElement, StyleDesc>()
+
 export function GlassButton(props: GlassButtonProps): JSX.Element {
   const [local, rest] = splitProps(props, [
     "variant",
@@ -297,6 +302,7 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
   const size = () => SIZE_STYLES[local.size ?? "md"]
   const isDisabled = () => Boolean(local.disabled || local.loading)
   const textColor = () => (variant() === "prominent" ? "#ffffff" : theme.surface.textColor)
+  // Like a DOM button: Enter clicks on press, Space on release, no repeat.
   const behavior = buttonProps({
     get disabled() { return isDisabled() },
     onClick: (event) => local.onClick?.(event),
@@ -310,7 +316,9 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
         get defaults() {
           return {
             ...GLASS_OPTICS_PRESETS.button,
-            ...(resolvedTempo() === "quick" ? { pressScale: 0.045 } : undefined),
+            ...(resolvedTempo() === "quick"
+              ? { pressScale: 0.045 * (QUICK.pressMs / 140) }
+              : undefined),
           }
         },
       },
@@ -326,6 +334,8 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
               ? local.accentColor ?? "#0a84ff"
               : variant() === "tinted" ? theme.surface.tintColor : theme.surface.clearTintColor)
         },
+        // The opaque reduced-transparency surface paints surfaceColor; a
+        // prominent button keeps its accent there, or its white text vanishes.
         get surfaceColor() {
           return rest.surfaceColor ?? rest.optics?.surfaceColor ??
             (variant() === "prominent" ? local.accentColor ?? "#0a84ff" : undefined)
@@ -368,12 +378,36 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
           }
         },
         get children() {
+          if (local.asChild) {
+            const child = local.children
+            if (isHostElement(child)) {
+              let baseStyle = asChildBaseStyles.get(child)
+              if (!baseStyle) {
+                baseStyle = { ...child.style }
+                asChildBaseStyles.set(child, baseStyle)
+              }
+              setHostProperty(
+                child,
+                "style",
+                {
+                  ...baseStyle,
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: size().gap,
+                },
+                child.style
+              )
+            }
+            return child
+          }
           const label = textOr(local.children, () => ({
             color: textColor(),
             fontSize: size().fontSize,
             fontWeight: "600",
           }))
-          if (local.asChild || local.icon === undefined) return label
+          if (local.icon === undefined) return label
           const iconNode = textOr(local.icon, () => ({
             color: textColor(),
             fontSize: size().fontSize,
@@ -638,6 +672,7 @@ export function GlassLens(props: GlassLensProps): JSX.Element {
     return value === undefined ? undefined : state.tabRect(value)
   }
   return createComponent(Show, {
+    // Wait for the list too, or the lens springs in from (0, 0).
     get when() { return active() !== undefined && state.listRect() !== undefined },
     keyed: true,
     get children() {
@@ -837,6 +872,8 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
       drag.start(event.x, settledLeft())
       setPressed(true)
     },
+    // Down + move on one node arms pointer capture, so the release still
+    // arrives after the pointer leaves the switch.
     onMouseMove(event: EventPayload) {
       if (disabled() || typeof event.x !== "number") return
       const m = metrics()
@@ -894,6 +931,8 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
             },
             get pressed() { return pressed() },
             get disabled() { return disabled() },
+            // Not interactive: a hitbox on the knob would hide the press from
+            // the switch underneath. The switch drives `pressed` instead.
             interactive: false,
             get style(): StyleDesc {
               const m = metrics()
@@ -959,6 +998,8 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     return typeof width === "number" && width > 0 ? width : undefined
   }
   const width = () => track()?.width ?? styleWidth() ?? 200
+  // Before the first layout the 200px guess is only a placeholder. Springing from it
+  // would fly the thumb across a wider track once the real width arrives.
   const widthMeasured = () => track() !== undefined || styleWidth() !== undefined
   const ratio = () => {
     const span = max() > min() ? max() - min() : 1
@@ -1068,6 +1109,8 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
             get motionPosition() { return widthMeasured() ? { x: Math.max(0, (width() - THUMB_WIDTH) * ratio()), y: 4 } : undefined },
             get pressed() { return dragging() },
             get disabled() { return disabled() },
+            // Not interactive: a hitbox on the thumb would hide the press from
+            // the slider underneath. The slider drives `pressed` instead.
             interactive: false,
             style: {
               width: THUMB_WIDTH,
@@ -1090,7 +1133,9 @@ interface GlassDialogMetaContextValue {
   open(): boolean
   alert(): boolean
   dismissible(): boolean
+  disablePointerDismissal(): boolean
   onDismissAttempt?: (reason: "escape" | "outside-press") => void
+  setPendingReason(reason?: DialogOpenChangeDetails["reason"]): void
   setPendingReturnValue(returnValue?: string): void
   closeWith(returnValue?: string): void
 }
@@ -1099,6 +1144,8 @@ const GlassDialogMetaContext = createContext<GlassDialogMetaContextValue>({
   open: () => false,
   alert: () => false,
   dismissible: () => true,
+  disablePointerDismissal: () => false,
+  setPendingReason: () => {},
   setPendingReturnValue: () => {},
   closeWith: () => {},
 })
@@ -1151,13 +1198,25 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
     local.controller?.isOpen() ?? local.defaultOpen ?? false
   )
   const [internalOpen, setInternalOpen] = createSignal(local.defaultOpen ?? false)
+  let pendingReason: DialogOpenChangeDetails["reason"] | undefined
   let pendingReturnValue: string | undefined
 
   createEffect(() => {
     const c = local.controller
     if (!c) return
     setCtrlOpen(c.isOpen())
-    const unsub = c.subscribe((next) => setCtrlOpen(next))
+    const unsub = c.subscribe((next, details) => {
+      const reason = pendingReason ?? details.reason
+      const returnValue = next
+        ? undefined
+        : (pendingReturnValue ?? details.returnValue ?? c.getReturnValue())
+      pendingReason = undefined
+      pendingReturnValue = undefined
+      setCtrlOpen(next)
+      if (local.open === undefined) {
+        local.onOpenChange?.(next, { reason, returnValue })
+      }
+    })
     onCleanup(unsub)
   })
 
@@ -1169,10 +1228,17 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
         : internalOpen()
 
   const closeWith = (returnValue?: string) => {
-    pendingReturnValue = undefined
+    pendingReason = "close-button"
+    pendingReturnValue = returnValue
     if (local.controller) {
       local.controller.close(returnValue)
-    } else if (local.open === undefined) {
+      pendingReason = undefined
+      pendingReturnValue = undefined
+      return
+    }
+    pendingReason = undefined
+    pendingReturnValue = undefined
+    if (local.open === undefined) {
       setInternalOpen(false)
     }
     local.onOpenChange?.(false, { reason: "close-button", returnValue })
@@ -1182,7 +1248,12 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
     open,
     alert: () => local.alert ?? false,
     dismissible: () => local.dismissible ?? true,
+    disablePointerDismissal: () =>
+      Boolean(local.disablePointerDismissal || (local.alert ?? false) || !(local.dismissible ?? true)),
     onDismissAttempt: (reason) => local.onDismissAttempt?.(reason),
+    setPendingReason: (reason) => {
+      pendingReason = reason
+    },
     setPendingReturnValue: (returnValue?: string) => {
       pendingReturnValue = returnValue
     },
@@ -1198,27 +1269,30 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
           get open() { return open() },
           get defaultOpen() { return local.defaultOpen },
           get modal() { return meta.alert() ? true : (local.modal ?? true) },
-          get disablePointerDismissal() {
-            return Boolean(local.disablePointerDismissal || meta.alert() || !meta.dismissible())
-          },
+          get disablePointerDismissal() { return meta.disablePointerDismissal() },
           onOpenChange(next: boolean) {
-            if (!next && !meta.dismissible()) {
+            const reason = pendingReason ?? (next ? "trigger" : "escape")
+            if (!next && !meta.dismissible() && (reason === "escape" || reason === "outside-press")) {
+              pendingReason = undefined
               pendingReturnValue = undefined
-              local.onDismissAttempt?.("escape")
+              local.onDismissAttempt?.(reason)
               return
             }
             const rv = next ? undefined : (pendingReturnValue ?? local.controller?.getReturnValue())
-            pendingReturnValue = undefined
+            pendingReason = reason
             if (local.controller) {
               if (next) local.controller.open()
               else local.controller.close(rv)
-            } else if (local.open === undefined) {
+              pendingReason = undefined
+              pendingReturnValue = undefined
+              return
+            }
+            pendingReason = undefined
+            pendingReturnValue = undefined
+            if (local.open === undefined) {
               setInternalOpen(next)
             }
-            local.onOpenChange?.(next, {
-              reason: next ? "trigger" : "close-button",
-              returnValue: rv,
-            })
+            local.onOpenChange?.(next, { reason, returnValue: rv })
           },
           get children() { return local.children },
         })
@@ -1228,14 +1302,32 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
 }
 
 export function GlassDialogTrigger(props: GlassDialogTriggerProps): JSX.Element {
-  if (props.asChild) return createComponent(DialogTrigger, props)
-  const [local, rest] = splitProps(props, ["children", "variant", "size"])
+  const meta = useContext(GlassDialogMetaContext)
+  const [local, rest] = splitProps(props, ["asChild", "children", "variant", "size", "onClick"])
+  const handleClick = (event: EventPayload) => {
+    local.onClick?.(event)
+    meta.setPendingReason("trigger")
+  }
+  if (local.asChild) {
+    return createComponent(
+      DialogTrigger,
+      mergeProps(rest, {
+        asChild: true,
+        onClick: handleClick,
+        get children() { return local.children },
+      })
+    )
+  }
+  // Built once: DialogTrigger spreads its props, which would run a getter twice.
   const button = createComponent(GlassButton, {
     get variant() { return local.variant },
     get size() { return local.size },
     get children() { return local.children },
   })
-  return createComponent(DialogTrigger, mergeProps(rest, { asChild: true, children: button }))
+  return createComponent(
+    DialogTrigger,
+    mergeProps(rest, { asChild: true, onClick: handleClick, children: button })
+  )
 }
 
 export function GlassDialogPortal(props: GlassDialogPortalProps): JSX.Element {
@@ -1252,6 +1344,8 @@ export function GlassDialogBackdrop(props: GlassDialogBackdropProps): JSX.Elemen
       onMouseDown(event: EventPayload) {
         if (meta.alert() || !meta.dismissible()) {
           meta.onDismissAttempt?.("outside-press")
+        } else if (!meta.disablePointerDismissal()) {
+          meta.setPendingReason("outside-press")
         }
         local.onMouseDown?.(event)
       },
@@ -1300,11 +1394,11 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
       get role() { return local.role ?? (meta.alert() ? "alertdialog" : "dialog") },
       get "aria-modal"() { return meta.alert() || undefined },
       onKeyDown(event: KeyEvent) {
-        if (event.key === "escape" && !meta.dismissible()) {
+        local.onKeyDown?.(event)
+        if (event.key === "escape" && !event.defaultPrevented && !meta.dismissible()) {
           event.preventDefault()
           meta.onDismissAttempt?.("escape")
         }
-        local.onKeyDown?.(event)
       },
       get style(): StyleDesc {
         return {
@@ -1369,6 +1463,7 @@ export function GlassDialogContent(props: GlassDialogContentProps): JSX.Element 
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            zIndex: 40,
           },
           get children() {
             return [
@@ -1395,19 +1490,23 @@ export function GlassDialogContent(props: GlassDialogContentProps): JSX.Element 
   })
 }
 
-export function GlassDialogIcon(props: { style?: StyleDesc; children?: JSX.Element }): JSX.Element {
-  return jsx("div", {
-    get style(): StyleDesc {
-      return {
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "flex-start",
-        marginBottom: 2,
-        ...props.style,
-      }
-    },
-    get children() { return props.children },
-  })
+export function GlassDialogIcon(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        return {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          marginBottom: 2,
+          ...local.style,
+        }
+      },
+      get children() { return local.children },
+    }) as Record<string, unknown>
+  )
 }
 
 function dialogText(
@@ -1444,20 +1543,27 @@ export interface GlassDialogFooterProps extends HostProps {
 }
 
 export function GlassDialogFooter(props: GlassDialogFooterProps): JSX.Element {
-  return jsx("div", {
-    get style(): StyleDesc {
-      return {
-        display: "flex",
-        flexDirection: props.stack ? "column" : "row",
-        alignItems: props.stack ? "stretch" : "center",
-        justifyContent: "flex-end",
-        gap: 8,
-        paddingTop: 4,
-        ...props.style,
-      }
-    },
-    get children() { return props.children },
-  })
+  const [local, rest] = splitProps(props, ["stack", "style", "children"])
+  const resolvedChildren = solidChildren(() => local.children)
+  const shouldStack = () => local.stack ?? resolvedChildren.toArray().length >= 3
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        const stack = shouldStack()
+        return {
+          display: "flex",
+          flexDirection: stack ? "column" : "row",
+          alignItems: stack ? "stretch" : "center",
+          justifyContent: "flex-end",
+          gap: 8,
+          paddingTop: 4,
+          ...local.style,
+        }
+      },
+      get children() { return resolvedChildren() },
+    }) as Record<string, unknown>
+  )
 }
 
 export interface GlassDialogCloseProps extends DialogCloseProps {
@@ -1481,61 +1587,100 @@ export function GlassDialogClose(props: GlassDialogCloseProps): JSX.Element {
   const theme = useGlassTheme()
   const meta = useContext(GlassDialogMetaContext)
   const [pending, setPending] = createSignal(false)
+  let running = false
+  let alive = true
+  onCleanup(() => {
+    alive = false
+  })
 
   const handleClick = (event: EventPayload) => {
+    if (local.disabled || running) return
     local.onClick?.(event)
     if (!local.action) {
+      meta.setPendingReason("close-button")
       meta.setPendingReturnValue(local.value)
       return
     }
     try {
       const res = local.action()
       if (res && typeof (res as Promise<unknown>).then === "function") {
+        running = true
         setPending(true)
         void (res as Promise<unknown>).then(
           () => {
-            setPending(false)
+            running = false
+            if (alive) setPending(false)
             meta.closeWith(local.value)
           },
-          () => setPending(false)
+          () => {
+            running = false
+            if (alive) setPending(false)
+          }
         )
         return
       }
       meta.closeWith(local.value)
     } catch {
-      setPending(false)
+      running = false
+      if (alive) setPending(false)
     }
+  }
+
+  if (local.asChild && local.action) {
+    const behavior = buttonProps({
+      get tabIndex() { return rest.tabIndex },
+      get disabled() { return Boolean(local.disabled || pending()) },
+      onKeyDown: (event) => rest.onKeyDown?.(event),
+      onKeyUp: (event) => rest.onKeyUp?.(event),
+      onClick: handleClick,
+    })
+    return renderSlot({
+      asChild: true,
+      get children() { return local.children },
+      props: mergeProps(rest, behavior, {
+        get style() { return local.style },
+      }),
+      defaultTabIndex: 0,
+    })
   }
 
   if (local.asChild) {
     return createComponent(
       DialogClose,
-      mergeProps(rest, { asChild: true, onClick: handleClick, get children() { return local.children } })
+      mergeProps(rest, {
+        asChild: true,
+        get style() { return local.style },
+        onClick: handleClick,
+        get children() { return local.children },
+      })
     )
   }
 
   if (local.action) {
-    return createComponent(GlassButton, {
-      size: "sm",
-      get variant() { return local.variant === "solid" ? "prominent" : "clear" },
-      get loading() { return pending() },
-      get disabled() { return local.disabled },
-      get accentColor() { return local.variant === "destructive" ? "#ef4444" : "#0a84ff" },
-      get style(): StyleDesc | undefined {
-        return local.variant === "destructive"
-          ? { color: theme.appearance === "dark" ? "#ff6961" : "#dc2626", ...local.style }
-          : local.style
-      },
-      onClick: handleClick,
-      get children() { return pending() ? ("Working..." as unknown as JSX.Element) : local.children },
-    })
+    return createComponent(
+      GlassButton,
+      mergeProps(rest, {
+        size: "sm" as const,
+        get variant() { return local.variant === "solid" ? "prominent" : "clear" },
+        get loading() { return pending() },
+        get disabled() { return local.disabled },
+        get accentColor() { return local.variant === "destructive" ? "#ef4444" : "#0a84ff" },
+        get style(): StyleDesc | undefined {
+          return local.variant === "destructive"
+            ? { color: theme.appearance === "dark" ? "#ff6961" : "#dc2626", ...local.style }
+            : local.style
+        },
+        onClick: handleClick,
+        get children() { return pending() ? ("Working..." as unknown as JSX.Element) : local.children },
+      })
+    )
   }
 
   const button = createComponent(GlassButton, {
     size: "sm",
     get variant() { return local.variant === "solid" ? "prominent" : "clear" },
     get disabled() { return local.disabled },
-    accentColor: "#0a84ff",
+    get accentColor() { return local.variant === "destructive" ? "#ef4444" : "#0a84ff" },
     get style(): StyleDesc | undefined {
       return local.variant === "destructive"
         ? { color: theme.appearance === "dark" ? "#ff6961" : "#dc2626", ...local.style }

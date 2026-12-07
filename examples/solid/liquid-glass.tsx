@@ -153,6 +153,9 @@ function App() {
   const [lensQuality, setLensQuality] = createSignal("high")
   const [actionRun, setActionRun] = createSignal(0)
   const [accordionVariant, setAccordionVariant] = createSignal<"pills" | "tiles">("pills")
+  const [sweepBtnBounds, setSweepBtnBounds] = createSignal<
+    { x: number; y: number; width: number; height: number } | undefined
+  >(undefined)
 
   const dark = () => appearance() === "dark"
   const ink = () => (dark() ? "#f8fafc" : "#0f172a")
@@ -628,19 +631,31 @@ function App() {
                       <GlassButton
                         size="sm"
                         variant="prominent"
-                        onClick={(event) => {
+                        onLayout={(event) => {
+                          if (
+                            typeof event.x === "number" &&
+                            typeof event.y === "number" &&
+                            typeof event.width === "number" &&
+                            typeof event.height === "number"
+                          ) {
+                            setSweepBtnBounds({
+                              x: event.x,
+                              y: event.y,
+                              width: event.width,
+                              height: event.height,
+                            })
+                          }
+                        }}
+                        onClick={() => {
                           const work = wait(350)
                           const change = () =>
                             setAppearance((prev) => (prev === "light" ? "dark" : "light"))
-                          if (
-                            !sweepPage({
-                              ...sweepFrom(event.currentTarget, "center"),
-                              work,
-                              change,
-                            })
-                          ) {
-                            void work.then(change)
-                          }
+                          const bounds = sweepBtnBounds()
+                          sweepPage({
+                            ...(bounds ? sweepFrom(bounds, "center") : { from: "center" }),
+                            work,
+                            change,
+                          })
                         }}
                       >
                         Sweep Theme

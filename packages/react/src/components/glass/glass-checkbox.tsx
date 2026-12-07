@@ -2,16 +2,15 @@ import { forwardRef, useCallback, useState } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { isGlassActivateKey } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
-import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, GLASS_SURFACES, useGlassTheme } from "./tokens.js"
 import type { GlassAppearance } from "./tokens.js"
-import type { GlassProps } from "../../types/host.js"
 
 export type GlassCheckboxSize = "sm" | "md" | "lg"
 export type GlassCheckboxShape = "rounded" | "circle"
 
-export interface GlassCheckboxProps {
+export interface GlassCheckboxProps extends Omit<Props, "onChange" | "children"> {
   checked?: boolean
   defaultChecked?: boolean
   indeterminate?: boolean
@@ -29,9 +28,6 @@ export interface GlassCheckboxProps {
   optics?: GlassProps["optics"]
   style?: StyleDesc
   tabIndex?: number
-  "aria-label"?: string
-  "aria-labelledby"?: string
-  "aria-describedby"?: string
 }
 
 const BOX_METRICS: Record<
@@ -47,7 +43,7 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
   function Checkbox(
     {
       checked: controlledChecked,
-      defaultChecked = true,
+      defaultChecked = false,
       indeterminate = false,
       onChange,
       onCheckedChange,
@@ -62,9 +58,16 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
       optics,
       style,
       tabIndex,
+      role,
+      onClick,
+      onMouseDown,
+      onMouseUp,
+      onMouseLeave,
+      onKeyDown,
       "aria-label": ariaLabel,
       "aria-labelledby": ariaLabelledBy,
       "aria-describedby": ariaDescribedBy,
+      ...rest
     },
     ref
   ): ReactElement {
@@ -96,13 +99,14 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
 
     const handleKeyDown = useCallback(
       (event: KeyEvent) => {
-        if (disabled) return
+        onKeyDown?.(event)
+        if (disabled || event.defaultPrevented || event.isHeld) return
         if (isGlassActivateKey(event.key)) {
           event.preventDefault()
           handleToggle()
         }
       },
-      [disabled, handleToggle]
+      [disabled, handleToggle, onKeyDown]
     )
 
     const resolvedAriaLabel =
@@ -113,19 +117,30 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
     return (
       <div
         ref={ref}
-        role="checkbox"
+        {...rest}
+        role={role ?? "checkbox"}
         aria-checked={indeterminate ? "mixed" : isChecked}
         aria-disabled={disabled || undefined}
         aria-label={resolvedAriaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
         tabIndex={disabled ? -1 : (tabIndex ?? 0)}
-        onClick={handleToggle}
+        onClick={(event: EventPayload) => {
+          onClick?.(event)
+          handleToggle()
+        }}
         onMouseDown={(event: EventPayload) => {
+          onMouseDown?.(event)
           if (!disabled && event.button === 0) setPressed(true)
         }}
-        onMouseUp={() => setPressed(false)}
-        onMouseLeave={() => setPressed(false)}
+        onMouseUp={(event: EventPayload) => {
+          onMouseUp?.(event)
+          setPressed(false)
+        }}
+        onMouseLeave={(event: EventPayload) => {
+          onMouseLeave?.(event)
+          setPressed(false)
+        }}
         onKeyDown={handleKeyDown}
         style={{
           display: "flex",

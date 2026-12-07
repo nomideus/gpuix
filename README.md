@@ -24,11 +24,11 @@ React and Solid export the full Liquid Glass component suite from `@gpuix/react`
 framework-neutral tokens, optics presets, keyboard navigation, toast queues,
 search ranking, slide gestures, and page sweep state in `@gpuix/native/glass`:
 
-- **Surfaces & Core Controls**: `GlassProvider` (including global/scoped `tempo` via `setGlassTempo` / `QUICK`), `GlassLayer` (with `cohesionGroup` & explicit SDF `droplets`), `GlassButton`, `Checkbox` / `GlassCheckbox`, `GlassButtonGroup` (`Item`, `Separator`, `Text`), `GlassInput` (`GlassInputError`), `GlassBadge`, `GlassCard` (`Header`, `Title`, `Description`, `Content`, `Footer`), `GlassTabs` / `GlassLens`, `GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` (`alert`, `controller`, `createConfirm`, `Content`, `Icon`, `Footer`, `Close`).
+- **Surfaces & Core Controls**: `GlassProvider` (including global/scoped `tempo` via `setGlassTempo` / `QUICK`), `GlassLayer` (with `cohesionGroup` & explicit SDF `droplets`), `GlassButton`, `Checkbox` / `GlassCheckbox` (default unchecked), `GlassButtonGroup` (`Item`, `Separator`, `Text`), `GlassInput` (`GlassInputError`), `GlassBadge`, `GlassCard` (`Header`, `Title`, `Description`, `Content`, `Footer`), `GlassTabs` / `GlassLens`, `GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` (`alert`, `controller`, `createConfirm`, `Content`, `Icon`, `Footer`, `Close`).
 - **Popups & Menus**: `GlassPopupAnchor` / `GlassPopupSurface` / `GlassPopupText` / `useGlassPopup`, `GlassSelect`, `GlassPopover`, `GlassDropdownMenu` (supports attaching directly to `GlassButtonGroupItem`), and `GlassMenu` (`CheckboxItem`, `RadioGroup`, `RadioItem`, `Shortcut`, `Sub` / `SubTrigger` / `SubContent`).
-- **Interactive & Overlays**: `GlassActionButton` (Promise-bound state machine with liquid droplet merge), `GlassSearch` (static + `AbortController` async layers + budding pills), `GlassSlideToConfirm`, `GlassAccordion` (`pills` & `tiles`), `GlassToaster` / `GlassToast` (`toast`, `createToaster`, `.promise`), and `GlassSweepHost` (`sweepPage`, `sweepFrom`, `pullPage`, `SWEEP`).
+- **Interactive & Overlays**: `GlassActionButton` (Promise-bound state machine with merged status `droplets`), `GlassSearch` (static + `AbortController` async layers + budding pills), `GlassSlideToConfirm`, `GlassAccordion` (`pills` & `tiles`), `GlassToaster` / `GlassToast` (`toast`, `createToaster`, `.promise`, `.update`), and `GlassSweepHost` (`sweepPage`, `sweepFrom`, `setGlassSweepPull`, `cancelGlassSweep`, `SWEEP`).
 
-Run `examples/liquid-glass.tsx` for the React showcase, or `cd examples/solid && bun --hot liquid-glass.tsx` for the same screen in Solid. Both adapters honor cancelled button keys, tab focus movement, and primary-button-only slider dragging.
+Run `examples/liquid-glass.tsx` for the React showcase, or `cd examples/solid && bun --hot liquid-glass.tsx` for the same screen in Solid. Both adapters honor cancelled button keys, tab focus movement, and primary-button-only slider/slide-to-confirm dragging.
 
 ```tsx
 <GlassCard optics={{ blur: 12, refract: 24 }} style={{ width: 320 }}>
@@ -50,11 +50,28 @@ below by 0.25 (at most 4× expansion). Linux backdrop regions include that reach
 and cached textures retain both dimensions until a window resize. Cohesion
 membership or shape changes request one correction frame, including removal;
 the initial frame still uses previous-frame geometry for later siblings.
+Explicit `droplets` (`{ x, y, radius?, width?, height?, cornerRadius?, softness?, bevel? }`)
+position auxiliary SDF blobs in logical pixels relative to the glass body center;
+up to 4 droplets share the 4 near-neighbor SDF slots with `cohesionGroup` siblings
+(the initial 4 combined slots are rendered).
 
 Glass buttons follow the headless Button keyboard contract: Enter activates on
 the first key-down, Space on release, and cancelled key events do not activate.
 Tab arrow navigation moves both selection and keyboard focus, skipping disabled
-tabs. Slider dragging starts and ends only with the primary mouse button.
+tabs, and button groups retain roving tab focus on the active item without
+double-activating `asChild` popup triggers. Slider and `GlassSlideToConfirm`
+dragging start and end only with the primary mouse button (not mouse-leave).
+
+Component notes and defaults:
+
+- **Tempo (`QUICK`)**: `tempo="quick"` / `setGlassTempo("quick")` switches UI motion durations to `QUICK` (`swapMs: 250`, `popupOpenMs: 250`, `popupCloseMs: 200`, `accordionOpenMs: 300`, `accordionCloseMs: 250`, `pressMs: 140`).
+- **Sweeps (`sweepPage`)**: Always executes `change()` once `work` resolves (even when `reducedMotion` is enabled, no `GlassSweepHost` is mounted, another sweep is active, or `cancelGlassSweep()` cancels an in-flight gather), and skips `change()` if `work` rejects. Pass layout bounds from `onLayout` to `sweepFrom(bounds, from)` and drive interactive pull progress with `setGlassSweepPull`.
+- **Checkboxes (`Checkbox` / `GlassCheckbox`)**: Default to `defaultChecked = false` (unchecked) and ignore held repeat key events (`event.isHeld`), matching Accordion, SlideToConfirm, and Menu keyboard handling.
+- **Dialogs (`GlassDialog`)**: `dismissible` defaults to `true`; setting `dismissible={false}` blocks Escape and outside-press (emitting `onDismissAttempt`) while still letting explicit `GlassDialogClose` buttons close with reason `"close-button"`. Controlled/uncontrolled dialogs using `controller` also emit `onOpenChange(open, reason)`.
+- **Action button (`GlassActionButton`)**: Supports `resetAfter` (ms) and `resetKey` (cancelling stale pending completions when changed mid-flight), guards concurrent clicks while pending, renders floating status icons/spinners alongside expanded/merged `droplets` (without animated droplet travel), and stays keyboard-focusable (`tabIndex`) across React and Solid.
+- **Slide to confirm (`GlassSlideToConfirm`)**: Accepts `threshold` (`0.05..1`, default `0.9`) and `resetAfter` (ms, default `0`), captures drag on primary mouse-down, and drives `setGlassSweepPull`.
+- **Search (`GlassSearch`)**: Renders `role="combobox"` with `aria-expanded`, wraps result popups with `occlude` and `role="listbox"`, and uses keyboard-accessible buttons for clear, chip, and layer pill controls.
+- **Toasts (`GlassToaster` / `GlassToast`)**: `gather` (default `true`) groups stacked toasts with cohesion until expanded or hovered; error or `"assertive"` toasts expose `role="alert"` (otherwise `role="status"`). `toast.promise(promise, { loading, success, error })` preserves per-branch `duration` overrides, `toaster.update` replaces `title` and clears loading `Infinity` duration unless re-specified, and plain-object checks exclude JSX elements.
 
 ### Accessibility and motion
 
@@ -75,14 +92,14 @@ and pull. Controls still change value, and press lighting updates immediately.
 Nested providers and per-layer props cannot cancel an ancestor's reduction.
 
 `GlassProvider reducedTransparency` (or the same prop on `GlassLayer`) replaces
-the lens with a rounded, opaque `surfaceColor`, without backdrop sampling,
-refraction or shadow. It does not enable reduced motion: the opaque surface
-keeps the lens's spring position, stretch and pull unless `reducedMotion` is
-also active. The surface color's alpha is ignored; explicit element/ancestor
-opacity still applies, for fades and disabled controls. The fallback preserves
-`borderColor` and `borderWidth` so a selected lens remains distinct from a
-same-colored tab list; the border follows opacity as well. An explicit zero
-border width or transparent border color still hides the border.
+the lens and any explicit `droplets` with rounded, opaque `surfaceColor` quads,
+without backdrop sampling, refraction or shadow. It does not enable reduced
+motion: the opaque surface keeps the lens's spring position, stretch and pull
+unless `reducedMotion` is also active. The surface color's alpha is ignored;
+explicit element/ancestor opacity still applies, for fades and disabled controls.
+The fallback preserves `borderColor` and `borderWidth` so a selected lens remains
+distinct from a same-colored tab list; the border follows opacity as well. An
+explicit zero border width or transparent border color still hides the border.
 On macOS, **Reduce transparency** in the same settings pane turns this on for
 every glass layer, live. Linux's XDG Settings portal has no standardized
 reduced-transparency key, so Linux applications must expose this setting

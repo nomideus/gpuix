@@ -347,7 +347,7 @@ export const GlassAccordionTrigger = forwardRef<PublicInstance, Props>(
           if (event.defaultPrevented || item.disabled) return
           if (acc.focusTrigger(item.value, event.key)) {
             event.preventDefault()
-          } else if (isGlassActivateKey(event.key)) {
+          } else if (isGlassActivateKey(event.key) && !event.isHeld) {
             event.preventDefault()
             acc.toggleItem(item.value)
           }
@@ -425,6 +425,7 @@ export const GlassAccordionContent = forwardRef<PublicInstance, GlassAccordionCo
 export function GlassAccordionPrevious({
   children = "‹",
   style,
+  onClick,
   ...props
 }: Props): ReactElement {
   const acc = useAccordion("GlassAccordionPrevious")
@@ -433,9 +434,12 @@ export function GlassAccordionPrevious({
     <GlassButton
       size="sm"
       aria-label="Previous"
-      onClick={() => acc.openAdjacent(item.value, -1)}
-      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
       {...props}
+      onClick={(event: EventPayload) => {
+        onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.openAdjacent(item.value, -1)
+      }}
+      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
     >
       {children}
     </GlassButton>
@@ -445,6 +449,7 @@ export function GlassAccordionPrevious({
 export function GlassAccordionNext({
   children = "›",
   style,
+  onClick,
   ...props
 }: Props): ReactElement {
   const acc = useAccordion("GlassAccordionNext")
@@ -453,9 +458,12 @@ export function GlassAccordionNext({
     <GlassButton
       size="sm"
       aria-label="Next"
-      onClick={() => acc.openAdjacent(item.value, 1)}
-      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
       {...props}
+      onClick={(event: EventPayload) => {
+        onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.openAdjacent(item.value, 1)
+      }}
+      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
     >
       {children}
     </GlassButton>
@@ -465,6 +473,7 @@ export function GlassAccordionNext({
 export function GlassAccordionClose({
   children = "✕",
   style,
+  onClick,
   ...props
 }: Props): ReactElement {
   const acc = useAccordion("GlassAccordionClose")
@@ -473,9 +482,12 @@ export function GlassAccordionClose({
     <GlassButton
       size="sm"
       aria-label="Close"
-      onClick={() => acc.toggleItem(item.value)}
-      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
       {...props}
+      onClick={(event: EventPayload) => {
+        onClick?.(event)
+        if (!(event as { defaultPrevented?: boolean }).defaultPrevented) acc.toggleItem(item.value)
+      }}
+      style={{ width: 34, paddingLeft: 0, paddingRight: 0, ...style }}
     >
       {children}
     </GlassButton>

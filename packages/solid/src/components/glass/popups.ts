@@ -15,8 +15,13 @@ import {
   type JSX,
 } from "solid-js"
 import type { EventPayload } from "@gpuix/native"
-import { glassDurationMs, isGlassActivateKey } from "@gpuix/native/glass"
-import type { GlassTempo } from "@gpuix/native/glass"
+import {
+  QUICK,
+  createGlassMenuNavigation,
+  glassDurationMs,
+  isGlassActivateKey,
+} from "@gpuix/native/glass"
+import type { GlassMenuNavEntry, GlassTempo } from "@gpuix/native/glass"
 import type { GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
 import type { HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
@@ -66,14 +71,20 @@ export type GlassPopupOpening = "stretch" | "morph" | "grow"
 export type GlassPopupOver = "center" | "edge"
 export type GlassPopupFrom = "top" | "bottom"
 
+type MaybeAccessor<T> = T | (() => T)
+
+function readOption<T>(value: MaybeAccessor<T>): T {
+  return typeof value === "function" ? (value as () => T)() : value
+}
+
 export interface UseGlassPopupOptions {
   open?: () => boolean | undefined
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
-  opening?: GlassPopupOpening
-  over?: GlassPopupOver
-  from?: GlassPopupFrom
-  matchWidth?: boolean
+  opening?: MaybeAccessor<GlassPopupOpening | undefined>
+  over?: MaybeAccessor<GlassPopupOver | undefined>
+  from?: MaybeAccessor<GlassPopupFrom | undefined>
+  matchWidth?: MaybeAccessor<boolean | undefined>
   tempo?: () => GlassTempo | undefined
 }
 
@@ -88,10 +99,18 @@ export interface GlassPopup {
   anchorWidth(): number | undefined
   anchorHeight(): number | undefined
   readonly anchorRef: { current: HostElement | null }
+  readonly surfaceBounds: {
+    current: { x: number; y: number; width: number; height: number } | null
+  }
+  readonly pressedInside: { current: boolean }
+  readonly suppressNextSpaceKeyUp: { current: boolean }
   readonly triggerPressedWhileOpen: { current: boolean }
   readonly dismissedByOutsidePress: { current: boolean }
   setOpen(open: boolean, restoreFocus?: boolean): void
   setAnchorSize(width: number, height: number): void
+  registerChildPopup(child: GlassPopup): () => void
+  containsPoint(x: number, y: number): boolean
+  isEventInChildPopup(event: EventPayload): boolean
 }
 
 export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
@@ -102,25 +121,61 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
   const [anchorHeight, setAnchorHeight] = createSignal<number | undefined>()
   const cohesionGroup = `glass-popup-${createUniqueId()}`
   const anchorRef: { current: HostElement | null } = { current: null }
+  const surfaceBounds: {
+    current: { x: number; y: number; width: number; height: number } | null
+  } = { current: null }
+  const pressedInside = { current: false }
+  const suppressNextSpaceKeyUp = { current: false }
   const triggerPressedWhileOpen = { current: false }
   const dismissedByOutsidePress = { current: false }
+  const children = new Set<GlassPopup>()
 
   const open = () => {
     const controlled = options.open?.()
     return controlled !== undefined ? controlled : internalOpen()
   }
 
+  const containsPoint = (x: number, y: number): boolean => {
+    if (!open()) return false
+    const b = surfaceBounds.current
+    if (b && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) {
+      return true
+    }
+    for (const child of children) {
+      if (child.containsPoint(x, y)) return true
+    }
+    return false
+  }
+
+  const isEventInChildPopup = (event: EventPayload): boolean => {
+    for (const child of children) {
+      if (child.pressedInside.current) return true
+      if (
+        typeof event.x === "number" &&
+        typeof event.y === "number" &&
+        child.containsPoint(event.x, event.y)
+      ) {
+        return true
+      }
+      if (child.isEventInChildPopup(event)) return true
+    }
+    return false
+  }
+
   return {
     open,
-    opening: options.opening ?? "stretch",
-    over: options.over,
-    from: options.from ?? "top",
-    matchWidth: options.matchWidth ?? false,
+    get opening() { return readOption(options.opening) ?? "stretch" },
+    get over() { return readOption(options.over) },
+    get from() { return readOption(options.from) ?? "top" },
+    get matchWidth() { return readOption(options.matchWidth) ?? false },
     tempo: resolvedTempo,
     cohesionGroup,
     anchorWidth,
     anchorHeight,
     anchorRef,
+    surfaceBounds,
+    pressedInside,
+    suppressNextSpaceKeyUp,
     triggerPressedWhileOpen,
     dismissedByOutsidePress,
     setOpen(next, restoreFocus = true) {
@@ -137,6 +192,14 @@ export function useGlassPopup(options: UseGlassPopupOptions = {}): GlassPopup {
       const h = anchorHeight()
       if (h === undefined || Math.abs(h - height) >= 0.5) setAnchorHeight(height)
     },
+    registerChildPopup(child) {
+      children.add(child)
+      return () => {
+        children.delete(child)
+      }
+    },
+    containsPoint,
+    isEventInChildPopup,
   }
 }
 
@@ -153,27 +216,31 @@ export interface GlassPopupAnchorProps extends HostProps {
 }
 
 export function GlassPopupAnchor(props: GlassPopupAnchorProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["popup", "onLayout", "style", "children", "ref"])
   return createComponent(GlassPopupContext.Provider, {
-    value: props.popup,
+    value: local.popup,
     get children() {
-      return jsx("div", {
-        ref(el: HostElement) { props.ref?.(el) },
-        onLayout(event: EventPayload & { width?: number; height?: number }) {
-          if (typeof event.width === "number" && typeof event.height === "number") {
-            props.popup.setAnchorSize(event.width, event.height)
-          }
-          props.onLayout?.(event)
-        },
-        get style(): StyleDesc {
-          return {
-            position: "relative",
-            display: "flex",
-            alignItems: "start",
-            ...props.style,
-          }
-        },
-        get children() { return props.children },
-      })
+      return jsx(
+        "div",
+        mergeProps(rest, {
+          ref(el: HostElement) { local.ref?.(el) },
+          onLayout(event: EventPayload & { width?: number; height?: number }) {
+            if (typeof event.width === "number" && typeof event.height === "number") {
+              local.popup.setAnchorSize(event.width, event.height)
+            }
+            local.onLayout?.(event)
+          },
+          get style(): StyleDesc {
+            return {
+              position: "relative",
+              display: "flex",
+              alignItems: "start",
+              ...local.style,
+            }
+          },
+          get children() { return local.children },
+        }) as Record<string, unknown>
+      )
     },
   })
 }
@@ -185,6 +252,7 @@ export interface GlassPopupSurfaceProps extends HostProps {
   sideOffset?: number
   alignOffset?: number
   collisionPadding?: number
+  priority?: number
   over?: GlassPopupOver
   tint?: number
   blur?: number
@@ -197,34 +265,71 @@ export interface GlassPopupSurfaceProps extends HostProps {
 }
 
 export function GlassPopupSurface(props: GlassPopupSurfaceProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "popup",
+    "side",
+    "align",
+    "sideOffset",
+    "alignOffset",
+    "collisionPadding",
+    "priority",
+    "over",
+    "tint",
+    "blur",
+    "material",
+    "optics",
+    "surfaceStyle",
+    "onEscapeKeyDown",
+    "onMouseDownOutside",
+    "onMouseDown",
+    "onLayout",
+    "onKeyDown",
+    "tabIndex",
+    "role",
+    "autoFocus",
+    "style",
+    "children",
+    "ref",
+  ])
   const ctxPopup = useContext(GlassPopupContext)
-  const popup = () => props.popup ?? ctxPopup
+  const popup = () => local.popup ?? ctxPopup
   const theme = useGlassTheme()
+
+  createEffect(() => {
+    const p = popup()
+    if (!p || !p.open()) {
+      if (p) p.surfaceBounds.current = null
+      return
+    }
+    onCleanup(() => {
+      p.surfaceBounds.current = null
+    })
+  })
 
   return createComponent(SolidShow, {
     get when() { return popup()?.open() ?? false },
     keyed: true,
     get children() {
       const p = popup()!
-      const opening = p.opening
-      const over = () => props.over ?? p.over
-      const side = (): FloatingSide => props.side ?? "bottom"
+      const opening = () => p.opening
+      const over = () => local.over ?? p.over
+      const side = (): FloatingSide => local.side ?? "bottom"
       const align = (): FloatingAlign =>
-        props.align ?? (over() === "center" ? "center" : "start")
+        local.align ?? (over() === "center" ? "center" : "start")
       const gap = () => {
-        if (props.sideOffset !== undefined) return props.sideOffset
-        if (opening === "morph") {
+        if (local.sideOffset !== undefined) return local.sideOffset
+        if (opening() === "morph") {
           const ah = p.anchorHeight()
           return over() === "center" && ah ? -Math.round(ah) : 4
         }
-        return opening === "stretch" ? 8 : 6
+        return opening() === "stretch" ? 8 : 6
       }
-      const alignOffset = () => props.alignOffset ?? 0
-      const stretchCohesion = opening === "stretch" ? 12 : 0
+      const alignOffset = () => local.alignOffset ?? 0
+      const stretchCohesion = () => (opening() === "stretch" ? 12 : 0)
 
       return createComponent(DismissableLayer, {
         onEscapeKeyDown(event: KeyEvent) {
-          props.onEscapeKeyDown?.(event)
+          local.onEscapeKeyDown?.(event)
           if (!event.defaultPrevented) p.setOpen(false)
         },
         get children() {
@@ -238,63 +343,93 @@ export function GlassPopupSurface(props: GlassPopupSurfaceProps): JSX.Element {
               return s === "top" || s === "bottom" ? { x: ao, y: 0 } : { x: 0, y: ao }
             },
             fit: "snap",
-            get snapMargin() { return props.collisionPadding ?? 8 },
+            get snapMargin() { return local.collisionPadding ?? 8 },
             deferred: true,
-            priority: 1,
+            get priority() { return local.priority ?? 1 },
             occlude: true,
             style: { backgroundColor: "transparent" },
             get children() {
-              return jsx("div", {
-                ref(el: HostElement) { props.ref?.(el) },
-                get role() { return props.role ?? "dialog" },
-                get tabIndex() { return props.tabIndex ?? -1 },
-                autoFocus: props.autoFocus ?? true,
-                onMouseDownOutside(event: EventPayload) {
-                  props.onMouseDownOutside?.(event)
-                  p.dismissedByOutsidePress.current = true
-                  queueMicrotask(() => {
-                    p.dismissedByOutsidePress.current = false
-                  })
-                  p.setOpen(false, false)
-                },
-                onKeyDown(event: KeyEvent) {
-                  props.onKeyDown?.(event)
-                  if (event.key === "tab") event.preventDefault()
-                },
-                get style(): StyleDesc {
-                  return {
-                    backgroundColor: "transparent",
-                    keyboardFocusDim: false,
-                    ...props.style,
-                  }
-                },
-                get children() {
-                  return createComponent(GlassLayer, {
-                    defaults: GLASS_OPTICS_PRESETS.popup,
-                    get variant() { return props.material ?? "clear" },
-                    get material() { return props.material ?? "clear" },
-                    bendMode: "radial",
-                    get tintAlpha() { return props.tint },
-                    get blur() { return props.blur },
-                    get optics() { return props.optics },
-                    cohesion: stretchCohesion,
-                    get cohesionGroup() { return stretchCohesion > 0 ? p.cohesionGroup : undefined },
-                    get style(): StyleDesc {
-                      const aw = p.anchorWidth()
-                      return {
-                        display: "flex",
-                        flexDirection: "column",
-                        padding: 8,
-                        borderRadius: GLASS_RADII.popup,
-                        minWidth: p.matchWidth && aw !== undefined ? aw : 160,
-                        color: theme.surface.textColor,
-                        ...props.surfaceStyle,
+              return jsx(
+                "div",
+                mergeProps(rest, {
+                  ref(el: HostElement) { local.ref?.(el) },
+                  get role() { return local.role ?? "dialog" },
+                  get tabIndex() { return local.tabIndex ?? -1 },
+                  get autoFocus() { return local.autoFocus ?? true },
+                  onLayout(event: EventPayload) {
+                    if (
+                      typeof event.x === "number" &&
+                      typeof event.y === "number" &&
+                      typeof event.width === "number" &&
+                      typeof event.height === "number"
+                    ) {
+                      p.surfaceBounds.current = {
+                        x: event.x,
+                        y: event.y,
+                        width: event.width,
+                        height: event.height,
                       }
-                    },
-                    get children() { return props.children },
-                  })
-                },
-              })
+                    }
+                    local.onLayout?.(event)
+                  },
+                  onMouseDown(event: EventPayload) {
+                    p.pressedInside.current = true
+                    queueMicrotask(() => {
+                      p.pressedInside.current = false
+                    })
+                    local.onMouseDown?.(event)
+                  },
+                  onMouseDownOutside(event: EventPayload) {
+                    if (p.isEventInChildPopup(event)) return
+                    local.onMouseDownOutside?.(event)
+                    if ((event as { defaultPrevented?: boolean }).defaultPrevented) return
+                    p.dismissedByOutsidePress.current = true
+                    queueMicrotask(() => {
+                      p.dismissedByOutsidePress.current = false
+                    })
+                    p.setOpen(false, false)
+                  },
+                  onKeyDown(event: KeyEvent) {
+                    local.onKeyDown?.(event)
+                    if (event.key === "tab") event.preventDefault()
+                  },
+                  get style(): StyleDesc {
+                    return {
+                      backgroundColor: "transparent",
+                      keyboardFocusDim: false,
+                      ...local.style,
+                    }
+                  },
+                  get children() {
+                    return createComponent(GlassLayer, {
+                      defaults: GLASS_OPTICS_PRESETS.popup,
+                      get variant() { return local.material ?? "clear" },
+                      get material() { return local.material ?? "clear" },
+                      bendMode: "radial",
+                      get tintAlpha() { return local.tint },
+                      get blur() { return local.blur },
+                      get optics() { return local.optics },
+                      get cohesion() { return stretchCohesion() },
+                      get cohesionGroup() {
+                        return stretchCohesion() > 0 ? p.cohesionGroup : undefined
+                      },
+                      get style(): StyleDesc {
+                        const aw = p.anchorWidth()
+                        return {
+                          display: "flex",
+                          flexDirection: "column",
+                          padding: 8,
+                          borderRadius: GLASS_RADII.popup,
+                          minWidth: p.matchWidth && aw !== undefined ? aw : 160,
+                          color: theme.surface.textColor,
+                          ...local.surfaceStyle,
+                        }
+                      },
+                      get children() { return local.children },
+                    })
+                  },
+                }) as Record<string, unknown>
+              )
             },
           })
         },
@@ -303,33 +438,39 @@ export function GlassPopupSurface(props: GlassPopupSurfaceProps): JSX.Element {
   })
 }
 
-export function GlassPopupText(props: {
+export function GlassPopupText(props: HostProps & {
   children?: JSX.Element
   tempo?: GlassTempo
   style?: StyleDesc
 }): JSX.Element {
+  const [local, rest] = splitProps(props, ["children", "tempo", "style"])
   const theme = useGlassTheme()
-  const resolvedTempo = useGlassTempo(() => props.tempo)
-  return createComponent(motion.div, {
-    get initial() { return theme.reducedMotion ? false : { opacity: 0.5 } },
-    animate: { opacity: 1 },
-    get transition() {
-      return {
-        duration: theme.reducedMotion ? 0 : glassDurationMs(360, 250, resolvedTempo()) / 1000,
-        ease: "easeOut" as const,
-      }
-    },
-    get style(): StyleDesc {
-      return { display: "flex", flexDirection: "row", alignItems: "center", ...props.style }
-    },
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.textColor,
-        fontSize: 14,
-        ...props.style,
-      }))
-    },
-  })
+  const resolvedTempo = useGlassTempo(() => local.tempo)
+  return createComponent(
+    motion.div,
+    mergeProps(rest, {
+      get initial() { return theme.reducedMotion ? false : { opacity: 0.5 } },
+      animate: { opacity: 1 },
+      get transition() {
+        return {
+          duration: theme.reducedMotion
+            ? 0
+            : glassDurationMs(360, QUICK.swapMs, resolvedTempo()) / 1000,
+          ease: "easeOut" as const,
+        }
+      },
+      get style(): StyleDesc {
+        return { display: "flex", flexDirection: "row", alignItems: "center", ...local.style }
+      },
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.textColor,
+          fontSize: 14,
+          ...local.style,
+        }))
+      },
+    })
+  )
 }
 
 // ── Select ───────────────────────────────────────────────────────────
@@ -714,9 +855,9 @@ export function GlassPopover(props: GlassPopoverProps): JSX.Element {
   const popup = useGlassPopup({
     open: () => props.open,
     defaultOpen: props.defaultOpen,
-    onOpenChange: props.onOpenChange,
+    onOpenChange: (next) => props.onOpenChange?.(next),
     opening: "morph",
-    over: props.over ?? "center",
+    over: () => props.over ?? "center",
     tempo: () => props.tempo,
   })
   return createComponent(GlassPopoverContext.Provider, {
@@ -734,38 +875,59 @@ export function GlassPopover(props: GlassPopoverProps): JSX.Element {
 export function GlassPopoverTrigger(props: HostProps & { asChild?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
   const [local, rest] = splitProps(props, ["asChild", "children", "onClick", "onMouseDown", "onKeyDown", "onKeyUp", "ref"])
   const popup = popoverContext("GlassPopoverTrigger")
-  const behavior = buttonProps({
-    onKeyDown: (e) => local.onKeyDown?.(e),
-    onKeyUp: (e) => local.onKeyUp?.(e),
-    onClick: (e) => {
-      local.onClick?.(e)
-      if (popup.dismissedByOutsidePress.current) {
-        popup.dismissedByOutsidePress.current = false
-        return
-      }
-      if (popup.triggerPressedWhileOpen.current) {
-        popup.triggerPressedWhileOpen.current = false
-        popup.setOpen(false)
-        return
-      }
-      popup.setOpen(!popup.open())
-    },
-  })
-  const triggerProps = mergeProps(rest, behavior, {
-    ref(el: HostElement) {
-      popup.anchorRef.current = el
-      local.ref?.(el)
-    },
-    get "aria-expanded"() { return popup.open() },
-    onMouseDown(e: EventPayload) {
-      local.onMouseDown?.(e)
-      popup.triggerPressedWhileOpen.current = popup.open()
-    },
-  })
+
+  const handleMouseDown = (e: EventPayload) => {
+    local.onMouseDown?.(e)
+    popup.triggerPressedWhileOpen.current = popup.open()
+  }
+
+  const handleClick = (e: EventPayload) => {
+    local.onClick?.(e)
+    if (popup.dismissedByOutsidePress.current) {
+      popup.dismissedByOutsidePress.current = false
+      return
+    }
+    if (popup.triggerPressedWhileOpen.current) {
+      popup.triggerPressedWhileOpen.current = false
+      popup.setOpen(false)
+      return
+    }
+    popup.setOpen(!popup.open())
+  }
+
   if (local.asChild) {
+    const behavior = buttonProps({
+      get tabIndex() { return rest.tabIndex },
+      onKeyDown: (e) => local.onKeyDown?.(e),
+      onKeyUp: (e) => local.onKeyUp?.(e),
+      onClick: handleClick,
+    })
+    const triggerProps = mergeProps(rest, behavior, {
+      ref(el: HostElement) {
+        popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return popup.open() },
+      onMouseDown: handleMouseDown,
+    })
     return renderSlot({ asChild: true, children: local.children, props: triggerProps, defaultTabIndex: 0 })
   }
-  return createComponent(GlassButton, mergeProps(triggerProps, { get children() { return local.children } }) as GlassButtonProps)
+
+  return createComponent(
+    GlassButton,
+    mergeProps(rest, {
+      ref(el: HostElement) {
+        popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return popup.open() },
+      onMouseDown: handleMouseDown,
+      onKeyDown: (e: KeyEvent) => local.onKeyDown?.(e),
+      onKeyUp: (e: KeyEvent) => local.onKeyUp?.(e),
+      onClick: handleClick,
+      get children() { return local.children },
+    }) as GlassButtonProps
+  )
 }
 
 export interface GlassPopoverContentProps extends HostProps {
@@ -781,15 +943,16 @@ export interface GlassPopoverContentProps extends HostProps {
 }
 
 export function GlassPopoverContent(props: GlassPopoverContentProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["over", "side", "align", "surfaceStyle"])
   const popup = popoverContext("GlassPopoverContent")
   return createComponent(
     GlassPopupSurface,
-    mergeProps(props, {
+    mergeProps(rest, {
       popup,
-      get over() { return props.over ?? popup.over ?? "center" },
-      get side() { return props.side ?? "bottom" },
+      get over() { return local.over ?? popup.over ?? "center" },
+      get side() { return local.side ?? "bottom" },
       get align() {
-        return props.align ?? ((props.over ?? popup.over) === "edge" ? "start" : "center")
+        return local.align ?? ((local.over ?? popup.over) === "edge" ? "start" : "center")
       },
       get surfaceStyle(): StyleDesc {
         return {
@@ -797,7 +960,7 @@ export function GlassPopoverContent(props: GlassPopoverContentProps): JSX.Elemen
           padding: 16,
           borderRadius: GLASS_RADII.popover,
           gap: 10,
-          ...props.surfaceStyle,
+          ...local.surfaceStyle,
         }
       },
     })
@@ -805,34 +968,39 @@ export function GlassPopoverContent(props: GlassPopoverContentProps): JSX.Elemen
 }
 
 export function GlassPopoverTitle(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "role", "children"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    role: "heading",
-    "aria-level": 3,
-    ...props,
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.textColor,
-        fontSize: 15,
-        fontWeight: "700",
-        ...props.style,
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps({ "aria-level": 3 }, rest, {
+      get role() { return local.role ?? "heading" },
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.textColor,
+          fontSize: 15,
+          fontWeight: "700",
+          ...local.style,
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassPopoverDescription(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    ...props,
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.mutedTextColor,
-        fontSize: 13,
-        ...props.style,
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.mutedTextColor,
+          fontSize: 13,
+          ...local.style,
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassPopoverClose(props: HostProps & { variant?: "quiet" | "solid"; asChild?: boolean; children?: JSX.Element }): JSX.Element {
@@ -846,7 +1014,7 @@ export function GlassPopoverClose(props: HostProps & { variant?: "quiet" | "soli
     return renderSlot({
       asChild: true,
       children: local.children,
-      props: mergeProps(rest, buttonProps({ onClick: handleClick })),
+      props: mergeProps(rest, buttonProps({ get tabIndex() { return rest.tabIndex }, onClick: handleClick })),
       defaultTabIndex: 0,
     })
   }
@@ -863,19 +1031,17 @@ export function GlassPopoverClose(props: HostProps & { variant?: "quiet" | "soli
 
 // ── Shared Menu Engine (DropdownMenu + Menu) ─────────────────────────
 
-interface SolidMenuAction {
-  id: number
-  disabled: () => boolean
-  trigger: () => void
-}
-
 interface SolidMenuState {
+  rootPopup: GlassPopup
   popup: GlassPopup
   activeId(): number | null
   setActiveId(id: number | null): void
-  register(item: SolidMenuAction): () => void
-  move(delta: number): void
+  register(item: GlassMenuNavEntry): () => void
+  move(delta: -1 | 1): void
+  first(): void
+  last(): void
   activateHighlighted(): boolean
+  openSubmenu(): boolean
   closeAll(): void
 }
 
@@ -883,39 +1049,43 @@ let solidMenuSeq = 0
 
 function createMenuState(
   popup: GlassPopup,
-  parentCloseAll?: () => void
+  parentCloseAll?: () => void,
+  rootPopup: GlassPopup = popup
 ): SolidMenuState {
-  const items: SolidMenuAction[] = []
-  const [activeId, setActiveId] = createSignal<number | null>(null)
+  const nav = createGlassMenuNavigation()
+  const [activeId, setActiveIdState] = createSignal<number | null>(null)
+  const setActiveId = (id: number | null) => {
+    nav.closeOtherSubmenus(id)
+    setActiveIdState(id)
+  }
   createEffect(() => {
     if (!popup.open()) setActiveId(null)
   })
   return {
+    rootPopup,
     popup,
     activeId,
     setActiveId,
     register(item) {
-      items.push(item)
-      return () => {
-        const idx = items.indexOf(item)
-        if (idx >= 0) items.splice(idx, 1)
-      }
+      return nav.register(item)
     },
     move(delta) {
-      const enabled = items.filter((i) => !i.disabled())
-      if (enabled.length === 0) return
-      const cur = enabled.findIndex((i) => i.id === activeId())
-      const next = cur < 0 ? (delta > 0 ? 0 : enabled.length - 1) : (cur + delta + enabled.length) % enabled.length
-      setActiveId(enabled[next]!.id)
+      setActiveId(nav.move(activeId(), delta))
+    },
+    first() {
+      setActiveId(nav.firstEnabled())
+    },
+    last() {
+      setActiveId(nav.lastEnabled())
     },
     activateHighlighted() {
-      const target = items.find((i) => i.id === activeId() && !i.disabled())
-      if (!target) return false
-      target.trigger()
-      return true
+      return nav.activate(activeId())
+    },
+    openSubmenu() {
+      return nav.openSubmenu(activeId())
     },
     closeAll() {
-      popup.setOpen(false)
+      popup.setOpen(false, !parentCloseAll)
       parentCloseAll?.()
     },
   }
@@ -945,10 +1115,10 @@ export function GlassDropdownMenu(props: GlassDropdownMenuProps): JSX.Element {
   const popup = useGlassPopup({
     open: () => props.open,
     defaultOpen: props.defaultOpen,
-    onOpenChange: props.onOpenChange,
-    opening: props.over ? "morph" : "stretch",
-    over: props.over,
-    from: props.from ?? "top",
+    onOpenChange: (next) => props.onOpenChange?.(next),
+    opening: () => (props.over ? "morph" : "stretch"),
+    over: () => props.over,
+    from: () => props.from ?? "top",
     tempo: () => props.tempo,
   })
   const state = createMenuState(popup)
@@ -967,49 +1137,84 @@ export function GlassDropdownMenu(props: GlassDropdownMenuProps): JSX.Element {
 export function GlassDropdownMenuTrigger(props: HostProps & { asChild?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
   const [local, rest] = splitProps(props, ["asChild", "children", "onClick", "onMouseDown", "onKeyDown", "onKeyUp", "ref"])
   const menu = dropdownContext("GlassDropdownMenuTrigger")
-  const behavior = buttonProps({
-    onKeyUp: (e) => local.onKeyUp?.(e),
-    onKeyDown: (e) => {
-      local.onKeyDown?.(e)
-      if (e.key === "down" || e.key === "ArrowDown") {
-        e.preventDefault()
-        if (!menu.popup.open()) menu.popup.setOpen(true)
-        else menu.move(1)
-      } else if (e.key === "up" || e.key === "ArrowUp") {
-        e.preventDefault()
-        if (!menu.popup.open()) menu.popup.setOpen(true)
-        else menu.move(-1)
-      }
-    },
-    onClick: (e) => {
-      local.onClick?.(e)
-      if (menu.popup.dismissedByOutsidePress.current) {
-        menu.popup.dismissedByOutsidePress.current = false
-        return
-      }
-      if (menu.popup.triggerPressedWhileOpen.current) {
-        menu.popup.triggerPressedWhileOpen.current = false
-        menu.popup.setOpen(false)
-        return
-      }
-      menu.popup.setOpen(!menu.popup.open())
-    },
-  })
-  const triggerProps = mergeProps(rest, behavior, {
-    ref(el: HostElement) {
-      menu.popup.anchorRef.current = el
-      local.ref?.(el)
-    },
-    get "aria-expanded"() { return menu.popup.open() },
-    onMouseDown(e: EventPayload) {
-      local.onMouseDown?.(e)
-      menu.popup.triggerPressedWhileOpen.current = menu.popup.open()
-    },
-  })
+
+  const handleMouseDown = (e: EventPayload) => {
+    menu.popup.suppressNextSpaceKeyUp.current = false
+    local.onMouseDown?.(e)
+    menu.popup.triggerPressedWhileOpen.current = menu.popup.open()
+  }
+
+  const handleKeyDown = (e: KeyEvent) => {
+    menu.popup.suppressNextSpaceKeyUp.current = false
+    local.onKeyDown?.(e)
+    if (e.defaultPrevented) return
+    if (e.key === "down" || e.key === "ArrowDown") {
+      e.preventDefault()
+      if (!menu.popup.open()) menu.popup.setOpen(true)
+      else menu.move(1)
+    } else if (e.key === "up" || e.key === "ArrowUp") {
+      e.preventDefault()
+      if (!menu.popup.open()) menu.popup.setOpen(true)
+      else menu.move(-1)
+    }
+  }
+
+  const handleKeyUp = (e: KeyEvent) => {
+    if ((e.key === "space" || e.key === " ") && menu.popup.suppressNextSpaceKeyUp.current) {
+      menu.popup.suppressNextSpaceKeyUp.current = false
+      e.preventDefault()
+      return
+    }
+    local.onKeyUp?.(e)
+  }
+
+  const handleClick = (e: EventPayload) => {
+    local.onClick?.(e)
+    if (menu.popup.dismissedByOutsidePress.current) {
+      menu.popup.dismissedByOutsidePress.current = false
+      return
+    }
+    if (menu.popup.triggerPressedWhileOpen.current) {
+      menu.popup.triggerPressedWhileOpen.current = false
+      menu.popup.setOpen(false)
+      return
+    }
+    menu.popup.setOpen(!menu.popup.open())
+  }
+
   if (local.asChild) {
+    const behavior = buttonProps({
+      get tabIndex() { return rest.tabIndex },
+      onKeyDown: handleKeyDown,
+      onKeyUp: handleKeyUp,
+      onClick: handleClick,
+    })
+    const triggerProps = mergeProps(rest, behavior, {
+      ref(el: HostElement) {
+        menu.popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return menu.popup.open() },
+      onMouseDown: handleMouseDown,
+    })
     return renderSlot({ asChild: true, children: local.children, props: triggerProps, defaultTabIndex: 0 })
   }
-  return createComponent(GlassButton, mergeProps(triggerProps, { get children() { return local.children } }) as GlassButtonProps)
+
+  return createComponent(
+    GlassButton,
+    mergeProps(rest, {
+      ref(el: HostElement) {
+        menu.popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return menu.popup.open() },
+      onMouseDown: handleMouseDown,
+      onKeyDown: handleKeyDown,
+      onKeyUp: handleKeyUp,
+      onClick: handleClick,
+      get children() { return local.children },
+    }) as GlassButtonProps
+  )
 }
 
 export interface GlassDropdownMenuContentProps extends HostProps {
@@ -1024,34 +1229,48 @@ export interface GlassDropdownMenuContentProps extends HostProps {
 }
 
 export function GlassDropdownMenuContent(props: GlassDropdownMenuContentProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["side", "align", "sideOffset", "surfaceStyle", "onKeyDown"])
   const menu = dropdownContext("GlassDropdownMenuContent")
   return createComponent(
     GlassPopupSurface,
-    mergeProps(props, {
+    mergeProps(rest, {
       popup: menu.popup,
       role: "menu",
-      get side() { return props.side ?? "bottom" },
-      get align() { return props.align ?? "center" },
-      get sideOffset() { return props.sideOffset ?? 12 },
+      get side() { return local.side ?? "bottom" },
+      get align() { return local.align ?? "center" },
+      get sideOffset() { return local.sideOffset ?? 12 },
       get surfaceStyle(): StyleDesc {
         return {
           padding: 6,
           gap: 2,
           minWidth: 180,
           borderRadius: GLASS_RADII.menu,
-          ...props.surfaceStyle,
+          ...local.surfaceStyle,
         }
       },
       onKeyDown(event: KeyEvent) {
-        props.onKeyDown?.(event)
+        local.onKeyDown?.(event)
+        if (event.defaultPrevented) return
         if (event.key === "down" || event.key === "ArrowDown") {
           event.preventDefault()
           menu.move(1)
         } else if (event.key === "up" || event.key === "ArrowUp") {
           event.preventDefault()
           menu.move(-1)
-        } else if (isGlassActivateKey(event.key)) {
-          if (menu.activateHighlighted()) event.preventDefault()
+        } else if (event.key === "Home" || event.key === "home") {
+          event.preventDefault()
+          menu.first()
+        } else if (event.key === "End" || event.key === "end") {
+          event.preventDefault()
+          menu.last()
+        } else if (!event.isHeld && isGlassActivateKey(event.key)) {
+          const wasOpen = menu.popup.open()
+          if (menu.activateHighlighted()) {
+            if ((event.key === "space" || event.key === " ") && wasOpen && !menu.popup.open()) {
+              menu.popup.suppressNextSpaceKeyUp.current = true
+            }
+            event.preventDefault()
+          }
         }
       },
     })
@@ -1067,107 +1286,131 @@ export interface GlassDropdownMenuItemProps extends HostProps {
 }
 
 export function GlassDropdownMenuItem(props: GlassDropdownMenuItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "onSelect",
+    "closeOnSelect",
+    "destructive",
+    "disabled",
+    "style",
+    "role",
+    "onMouseEnter",
+    "onClick",
+    "children",
+  ])
   const menu = dropdownContext("GlassDropdownMenuItem")
   const theme = useGlassTheme()
   const itemId = ++solidMenuSeq
   const trigger = () => {
-    if (props.disabled) return
-    props.onSelect?.()
-    if (props.closeOnSelect ?? true) menu.closeAll()
+    if (local.disabled) return
+    local.onSelect?.()
+    if (local.closeOnSelect ?? true) menu.closeAll()
   }
-  onCleanup(menu.register({ id: itemId, disabled: () => Boolean(props.disabled), trigger }))
+  onCleanup(menu.register({ id: itemId, isDisabled: () => Boolean(local.disabled), trigger }))
 
-  return jsx("div", {
-    role: "menuitem",
-    get "aria-disabled"() { return props.disabled || undefined },
-    onMouseEnter(e: EventPayload) {
-      props.onMouseEnter?.(e)
-      if (!props.disabled) menu.setActiveId(itemId)
-    },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      trigger()
-    },
-    get style(): StyleDesc {
-      const highlighted = menu.activeId() === itemId
-      const hoverBg = props.destructive
-        ? "rgba(239, 68, 68, 0.16)"
-        : theme.appearance === "dark"
-          ? "rgba(255, 255, 255, 0.14)"
-          : "rgba(15, 23, 42, 0.08)"
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        height: 32,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      return textOr(props.children, () => ({
-        color: props.destructive
-          ? theme.appearance === "dark"
-            ? "#ff6961"
-            : "#dc2626"
-          : theme.surface.textColor,
-        fontSize: 13,
-        fontWeight: "500",
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "menuitem" },
+      get "aria-disabled"() { return local.disabled || undefined },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        if (!local.disabled) menu.setActiveId(itemId)
+      },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        trigger()
+      },
+      get style(): StyleDesc {
+        const highlighted = menu.activeId() === itemId
+        const hoverBg = local.destructive
+          ? "rgba(239, 68, 68, 0.16)"
+          : theme.appearance === "dark"
+            ? "rgba(255, 255, 255, 0.14)"
+            : "rgba(15, 23, 42, 0.08)"
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          borderRadius: 12,
+          backgroundColor: highlighted ? hoverBg : "transparent",
+          opacity: local.disabled ? 0.45 : 1,
+          cursor: local.disabled ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        return textOr(local.children, () => ({
+          color: local.destructive
+            ? theme.appearance === "dark"
+              ? "#ff6961"
+              : "#dc2626"
+            : theme.surface.textColor,
+          fontSize: 13,
+          fontWeight: "500",
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassDropdownMenuGroup(props: HostProps & { children?: JSX.Element }): JSX.Element {
-  return jsx("div", {
-    role: "group",
-    ...props,
-    get style(): StyleDesc {
-      return { display: "flex", flexDirection: "column", gap: 2, ...props.style }
-    },
-  })
+  const [local, rest] = splitProps(props, ["style", "role", "children"])
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "group" },
+      get style(): StyleDesc {
+        return { display: "flex", flexDirection: "column", gap: 2, ...local.style }
+      },
+      get children() { return local.children },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassDropdownMenuLabel(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    ...props,
-    get style(): StyleDesc {
-      return { paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4, ...props.style }
-    },
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.mutedTextColor,
-        fontSize: 11,
-        fontWeight: "600",
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        return { paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4, ...local.style }
+      },
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.mutedTextColor,
+          fontSize: 11,
+          fontWeight: "600",
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassDropdownMenuSeparator(props: HostProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "role"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    role: "separator",
-    ...props,
-    get style(): StyleDesc {
-      return {
-        height: 1,
-        marginTop: 4,
-        marginBottom: 4,
-        backgroundColor: theme.surface.outlineColor,
-        ...props.style,
-      }
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "separator" },
+      get style(): StyleDesc {
+        return {
+          height: 1,
+          marginTop: 4,
+          marginBottom: 4,
+          backgroundColor: theme.surface.outlineColor,
+          ...local.style,
+        }
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 // ── Menu ─────────────────────────────────────────────────────────────
@@ -1192,7 +1435,7 @@ export function GlassMenu(props: GlassMenuProps): JSX.Element {
   const popup = useGlassPopup({
     open: () => props.open,
     defaultOpen: props.defaultOpen,
-    onOpenChange: props.onOpenChange,
+    onOpenChange: (next) => props.onOpenChange?.(next),
     opening: "grow",
     tempo: () => props.tempo,
   })
@@ -1212,45 +1455,85 @@ export function GlassMenu(props: GlassMenuProps): JSX.Element {
 export function GlassMenuTrigger(props: HostProps & { asChild?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
   const [local, rest] = splitProps(props, ["asChild", "children", "onClick", "onMouseDown", "onKeyDown", "onKeyUp", "ref"])
   const menu = menuContext("GlassMenuTrigger")
-  const behavior = buttonProps({
-    onKeyUp: (e) => local.onKeyUp?.(e),
-    onKeyDown: (e) => {
-      local.onKeyDown?.(e)
-      if (e.key === "down" || e.key === "ArrowDown") {
-        e.preventDefault()
-        if (!menu.popup.open()) menu.popup.setOpen(true)
-        else menu.move(1)
-      }
-    },
-    onClick: (e) => {
-      local.onClick?.(e)
-      if (menu.popup.dismissedByOutsidePress.current) {
-        menu.popup.dismissedByOutsidePress.current = false
-        return
-      }
-      if (menu.popup.triggerPressedWhileOpen.current) {
-        menu.popup.triggerPressedWhileOpen.current = false
-        menu.popup.setOpen(false)
-        return
-      }
-      menu.popup.setOpen(!menu.popup.open())
-    },
-  })
-  const triggerProps = mergeProps(rest, behavior, {
-    ref(el: HostElement) {
-      menu.popup.anchorRef.current = el
-      local.ref?.(el)
-    },
-    get "aria-expanded"() { return menu.popup.open() },
-    onMouseDown(e: EventPayload) {
-      local.onMouseDown?.(e)
-      menu.popup.triggerPressedWhileOpen.current = menu.popup.open()
-    },
-  })
+
+  const handleMouseDown = (e: EventPayload) => {
+    menu.popup.suppressNextSpaceKeyUp.current = false
+    local.onMouseDown?.(e)
+    menu.popup.triggerPressedWhileOpen.current = menu.popup.open()
+  }
+
+  const handleKeyDown = (e: KeyEvent) => {
+    menu.popup.suppressNextSpaceKeyUp.current = false
+    local.onKeyDown?.(e)
+    if (e.defaultPrevented) return
+    if (e.key === "down" || e.key === "ArrowDown") {
+      e.preventDefault()
+      if (!menu.popup.open()) menu.popup.setOpen(true)
+      else menu.move(1)
+    } else if (e.key === "up" || e.key === "ArrowUp") {
+      e.preventDefault()
+      if (!menu.popup.open()) menu.popup.setOpen(true)
+      else menu.move(-1)
+    }
+  }
+
+  const handleKeyUp = (e: KeyEvent) => {
+    if ((e.key === "space" || e.key === " ") && menu.popup.suppressNextSpaceKeyUp.current) {
+      menu.popup.suppressNextSpaceKeyUp.current = false
+      e.preventDefault()
+      return
+    }
+    local.onKeyUp?.(e)
+  }
+
+  const handleClick = (e: EventPayload) => {
+    local.onClick?.(e)
+    if (menu.popup.dismissedByOutsidePress.current) {
+      menu.popup.dismissedByOutsidePress.current = false
+      return
+    }
+    if (menu.popup.triggerPressedWhileOpen.current) {
+      menu.popup.triggerPressedWhileOpen.current = false
+      menu.popup.setOpen(false)
+      return
+    }
+    menu.popup.setOpen(!menu.popup.open())
+  }
+
   if (local.asChild) {
+    const behavior = buttonProps({
+      get tabIndex() { return rest.tabIndex },
+      onKeyDown: handleKeyDown,
+      onKeyUp: handleKeyUp,
+      onClick: handleClick,
+    })
+    const triggerProps = mergeProps(rest, behavior, {
+      ref(el: HostElement) {
+        menu.popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return menu.popup.open() },
+      onMouseDown: handleMouseDown,
+    })
     return renderSlot({ asChild: true, children: local.children, props: triggerProps, defaultTabIndex: 0 })
   }
-  return createComponent(GlassButton, mergeProps(triggerProps, { size: "lg" as const, get children() { return local.children } }) as GlassButtonProps)
+
+  return createComponent(
+    GlassButton,
+    mergeProps(rest, {
+      size: "lg" as const,
+      ref(el: HostElement) {
+        menu.popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get "aria-expanded"() { return menu.popup.open() },
+      onMouseDown: handleMouseDown,
+      onKeyDown: handleKeyDown,
+      onKeyUp: handleKeyUp,
+      onClick: handleClick,
+      get children() { return local.children },
+    }) as GlassButtonProps
+  )
 }
 
 export interface GlassMenuContentProps extends HostProps {
@@ -1265,34 +1548,54 @@ export interface GlassMenuContentProps extends HostProps {
 }
 
 export function GlassMenuContent(props: GlassMenuContentProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["side", "align", "sideOffset", "surfaceStyle", "onKeyDown"])
   const menu = menuContext("GlassMenuContent")
   return createComponent(
     GlassPopupSurface,
-    mergeProps(props, {
+    mergeProps(rest, {
       popup: menu.popup,
       role: "menu",
-      get side() { return props.side ?? "bottom" },
-      get align() { return props.align ?? "start" },
-      get sideOffset() { return props.sideOffset ?? 8 },
+      get side() { return local.side ?? "bottom" },
+      get align() { return local.align ?? "start" },
+      get sideOffset() { return local.sideOffset ?? 8 },
       get surfaceStyle(): StyleDesc {
         return {
           padding: 6,
           gap: 2,
           minWidth: 200,
           borderRadius: GLASS_RADII.menu,
-          ...props.surfaceStyle,
+          ...local.surfaceStyle,
         }
       },
       onKeyDown(event: KeyEvent) {
-        props.onKeyDown?.(event)
+        local.onKeyDown?.(event)
+        if (event.defaultPrevented) return
         if (event.key === "down" || event.key === "ArrowDown") {
           event.preventDefault()
           menu.move(1)
         } else if (event.key === "up" || event.key === "ArrowUp") {
           event.preventDefault()
           menu.move(-1)
-        } else if (isGlassActivateKey(event.key)) {
-          if (menu.activateHighlighted()) event.preventDefault()
+        } else if (event.key === "Home" || event.key === "home") {
+          event.preventDefault()
+          menu.first()
+        } else if (event.key === "End" || event.key === "end") {
+          event.preventDefault()
+          menu.last()
+        } else if (event.key === "right" || event.key === "ArrowRight") {
+          if (menu.openSubmenu()) event.preventDefault()
+        } else if (!event.isHeld && isGlassActivateKey(event.key)) {
+          const wasRootOpen = menu.rootPopup.open()
+          if (menu.activateHighlighted()) {
+            if (
+              (event.key === "space" || event.key === " ") &&
+              wasRootOpen &&
+              !menu.rootPopup.open()
+            ) {
+              menu.rootPopup.suppressNextSpaceKeyUp.current = true
+            }
+            event.preventDefault()
+          }
         }
       },
     })
@@ -1309,68 +1612,83 @@ export interface GlassMenuItemProps extends HostProps {
 }
 
 export function GlassMenuItem(props: GlassMenuItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "onSelect",
+    "closeOnSelect",
+    "destructive",
+    "disabled",
+    "shortcut",
+    "style",
+    "role",
+    "onMouseEnter",
+    "onClick",
+    "children",
+  ])
   const menu = menuContext("GlassMenuItem")
   const theme = useGlassTheme()
   const itemId = ++solidMenuSeq
   const trigger = () => {
-    if (props.disabled) return
-    props.onSelect?.()
-    if (props.closeOnSelect ?? true) menu.closeAll()
+    if (local.disabled) return
+    local.onSelect?.()
+    if (local.closeOnSelect ?? true) menu.closeAll()
   }
-  onCleanup(menu.register({ id: itemId, disabled: () => Boolean(props.disabled), trigger }))
+  onCleanup(menu.register({ id: itemId, isDisabled: () => Boolean(local.disabled), trigger }))
 
-  return jsx("div", {
-    role: "menuitem",
-    get "aria-disabled"() { return props.disabled || undefined },
-    onMouseEnter(e: EventPayload) {
-      props.onMouseEnter?.(e)
-      if (!props.disabled) menu.setActiveId(itemId)
-    },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      trigger()
-    },
-    get style(): StyleDesc {
-      const highlighted = menu.activeId() === itemId
-      const hoverBg = props.destructive
-        ? "rgba(239, 68, 68, 0.16)"
-        : theme.appearance === "dark"
-          ? "rgba(255, 255, 255, 0.14)"
-          : "rgba(15, 23, 42, 0.08)"
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        height: 32,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      const label = textOr(props.children, () => ({
-        color: props.destructive
-          ? theme.appearance === "dark"
-            ? "#ff6961"
-            : "#dc2626"
-          : theme.surface.textColor,
-        fontSize: 13,
-        fontWeight: "500",
-      }))
-      if (!props.shortcut) return label
-      return [
-        label,
-        createComponent(GlassMenuShortcut, { get children() { return props.shortcut } }),
-      ] as unknown as JSX.Element
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "menuitem" },
+      get "aria-disabled"() { return local.disabled || undefined },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        if (!local.disabled) menu.setActiveId(itemId)
+      },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        trigger()
+      },
+      get style(): StyleDesc {
+        const highlighted = menu.activeId() === itemId
+        const hoverBg = local.destructive
+          ? "rgba(239, 68, 68, 0.16)"
+          : theme.appearance === "dark"
+            ? "rgba(255, 255, 255, 0.14)"
+            : "rgba(15, 23, 42, 0.08)"
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          borderRadius: 12,
+          backgroundColor: highlighted ? hoverBg : "transparent",
+          opacity: local.disabled ? 0.45 : 1,
+          cursor: local.disabled ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        const label = textOr(local.children, () => ({
+          color: local.destructive
+            ? theme.appearance === "dark"
+              ? "#ff6961"
+              : "#dc2626"
+            : theme.surface.textColor,
+          fontSize: 13,
+          fontWeight: "500",
+        }))
+        if (!local.shortcut) return label
+        return [
+          label,
+          createComponent(GlassMenuShortcut, { get children() { return local.shortcut } }),
+        ] as unknown as JSX.Element
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export interface GlassMenuCheckboxItemProps extends HostProps {
@@ -1384,67 +1702,83 @@ export interface GlassMenuCheckboxItemProps extends HostProps {
 }
 
 export function GlassMenuCheckboxItem(props: GlassMenuCheckboxItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "value",
+    "checked",
+    "defaultChecked",
+    "onCheckedChange",
+    "closeOnSelect",
+    "disabled",
+    "style",
+    "role",
+    "onMouseEnter",
+    "onClick",
+    "children",
+  ])
   const menu = menuContext("GlassMenuCheckboxItem")
   const theme = useGlassTheme()
   const itemId = ++solidMenuSeq
-  const [internal, setInternal] = createSignal(props.defaultChecked ?? false)
-  const checked = () => (props.checked !== undefined ? props.checked : internal())
+  const [internal, setInternal] = createSignal(local.defaultChecked ?? false)
+  const checked = () => (local.checked !== undefined ? local.checked : internal())
   const trigger = () => {
-    if (props.disabled) return
+    if (local.disabled) return
     const next = !checked()
-    if (props.checked === undefined) setInternal(next)
-    props.onCheckedChange?.(next)
-    if (props.closeOnSelect) menu.closeAll()
+    if (local.checked === undefined) setInternal(next)
+    local.onCheckedChange?.(next)
+    if (local.closeOnSelect) menu.closeAll()
   }
-  onCleanup(menu.register({ id: itemId, disabled: () => Boolean(props.disabled), trigger }))
+  onCleanup(menu.register({ id: itemId, isDisabled: () => Boolean(local.disabled), trigger }))
 
-  return jsx("div", {
-    role: "menuitemcheckbox",
-    get "aria-checked"() { return checked() },
-    get "aria-disabled"() { return props.disabled || undefined },
-    onMouseEnter(e: EventPayload) {
-      props.onMouseEnter?.(e)
-      if (!props.disabled) menu.setActiveId(itemId)
-    },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      trigger()
-    },
-    get style(): StyleDesc {
-      const highlighted = menu.activeId() === itemId
-      const hoverBg =
-        theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        height: 32,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      return [
-        textOr(props.children, () => ({
-          color: theme.surface.textColor,
-          fontSize: 13,
-          fontWeight: "500",
-        })),
-        jsx("text", {
-          style: { color: "#0a84ff", fontSize: 12, fontWeight: "700" },
-          get children() { return checked() ? "✓" : "" },
-        }),
-      ] as unknown as JSX.Element
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "menuitemcheckbox" },
+      get "aria-checked"() { return checked() },
+      get "aria-disabled"() { return local.disabled || undefined },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        if (!local.disabled) menu.setActiveId(itemId)
+      },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        trigger()
+      },
+      get style(): StyleDesc {
+        const highlighted = menu.activeId() === itemId
+        const hoverBg =
+          theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          borderRadius: 12,
+          backgroundColor: highlighted ? hoverBg : "transparent",
+          opacity: local.disabled ? 0.45 : 1,
+          cursor: local.disabled ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        return [
+          textOr(local.children, () => ({
+            color: theme.surface.textColor,
+            fontSize: 13,
+            fontWeight: "500",
+          })),
+          jsx("text", {
+            style: { color: "#0a84ff", fontSize: 12, fontWeight: "700" },
+            get children() { return checked() ? "✓" : "" },
+          }),
+        ] as unknown as JSX.Element
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 const GlassMenuRadioContext = createContext<{
@@ -1460,25 +1794,35 @@ export interface GlassMenuRadioGroupProps extends HostProps {
 }
 
 export function GlassMenuRadioGroup(props: GlassMenuRadioGroupProps): JSX.Element {
-  const [internal, setInternal] = createSignal(props.defaultValue)
-  const value = () => (props.value !== undefined ? props.value : internal())
+  const [local, rest] = splitProps(props, [
+    "value",
+    "defaultValue",
+    "onValueChange",
+    "style",
+    "role",
+    "children",
+  ])
+  const [internal, setInternal] = createSignal(local.defaultValue)
+  const value = () => (local.value !== undefined ? local.value : internal())
   return createComponent(GlassMenuRadioContext.Provider, {
     value: {
       value,
       onSelect(next) {
-        if (props.value === undefined) setInternal(next)
-        props.onValueChange?.(next)
+        if (local.value === undefined) setInternal(next)
+        local.onValueChange?.(next)
       },
     },
     get children() {
-      return jsx("div", {
-        role: "radiogroup",
-        ...props,
-        get style(): StyleDesc {
-          return { display: "flex", flexDirection: "column", gap: 2, ...props.style }
-        },
-        get children() { return props.children },
-      })
+      return jsx(
+        "div",
+        mergeProps(rest, {
+          get role() { return local.role ?? "radiogroup" },
+          get style(): StyleDesc {
+            return { display: "flex", flexDirection: "column", gap: 2, ...local.style }
+          },
+          get children() { return local.children },
+        }) as Record<string, unknown>
+      )
     },
   })
 }
@@ -1491,126 +1835,152 @@ export interface GlassMenuRadioItemProps extends HostProps {
 }
 
 export function GlassMenuRadioItem(props: GlassMenuRadioItemProps): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "value",
+    "closeOnSelect",
+    "disabled",
+    "style",
+    "role",
+    "onMouseEnter",
+    "onClick",
+    "children",
+  ])
   const menu = menuContext("GlassMenuRadioItem")
   const radio = useContext(GlassMenuRadioContext)
   const theme = useGlassTheme()
   const itemId = ++solidMenuSeq
-  const selected = () => radio?.value() === props.value
+  const selected = () => radio?.value() === local.value
   const trigger = () => {
-    if (props.disabled) return
-    radio?.onSelect(props.value)
-    if (props.closeOnSelect ?? true) menu.closeAll()
+    if (local.disabled) return
+    radio?.onSelect(local.value)
+    if (local.closeOnSelect ?? true) menu.closeAll()
   }
-  onCleanup(menu.register({ id: itemId, disabled: () => Boolean(props.disabled), trigger }))
+  onCleanup(menu.register({ id: itemId, isDisabled: () => Boolean(local.disabled), trigger }))
 
-  return jsx("div", {
-    role: "menuitemradio",
-    get "aria-checked"() { return selected() },
-    get "aria-disabled"() { return props.disabled || undefined },
-    onMouseEnter(e: EventPayload) {
-      props.onMouseEnter?.(e)
-      if (!props.disabled) menu.setActiveId(itemId)
-    },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      trigger()
-    },
-    get style(): StyleDesc {
-      const highlighted = menu.activeId() === itemId
-      const hoverBg =
-        theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        height: 32,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      return [
-        textOr(props.children, () => ({
-          color: theme.surface.textColor,
-          fontSize: 13,
-          fontWeight: "500",
-        })),
-        jsx("text", {
-          style: { color: "#0a84ff", fontSize: 11, fontWeight: "700" },
-          get children() { return selected() ? "●" : "" },
-        }),
-      ] as unknown as JSX.Element
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "menuitemradio" },
+      get "aria-checked"() { return selected() },
+      get "aria-disabled"() { return local.disabled || undefined },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        if (!local.disabled) menu.setActiveId(itemId)
+      },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        trigger()
+      },
+      get style(): StyleDesc {
+        const highlighted = menu.activeId() === itemId
+        const hoverBg =
+          theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          borderRadius: 12,
+          backgroundColor: highlighted ? hoverBg : "transparent",
+          opacity: local.disabled ? 0.45 : 1,
+          cursor: local.disabled ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        return [
+          textOr(local.children, () => ({
+            color: theme.surface.textColor,
+            fontSize: 13,
+            fontWeight: "500",
+          })),
+          jsx("text", {
+            style: { color: "#0a84ff", fontSize: 11, fontWeight: "700" },
+            get children() { return selected() ? "●" : "" },
+          }),
+        ] as unknown as JSX.Element
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassMenuGroup(props: HostProps & { children?: JSX.Element }): JSX.Element {
-  return jsx("div", {
-    role: "group",
-    ...props,
-    get style(): StyleDesc {
-      return { display: "flex", flexDirection: "column", gap: 2, ...props.style }
-    },
-  })
+  const [local, rest] = splitProps(props, ["style", "role", "children"])
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "group" },
+      get style(): StyleDesc {
+        return { display: "flex", flexDirection: "column", gap: 2, ...local.style }
+      },
+      get children() { return local.children },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassMenuLabel(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    ...props,
-    get style(): StyleDesc {
-      return { paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4, ...props.style }
-    },
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.mutedTextColor,
-        fontSize: 11,
-        fontWeight: "600",
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        return { paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4, ...local.style }
+      },
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.mutedTextColor,
+          fontSize: 11,
+          fontWeight: "600",
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassMenuSeparator(props: HostProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "role"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    role: "separator",
-    ...props,
-    get style(): StyleDesc {
-      return {
-        height: 1,
-        marginTop: 4,
-        marginBottom: 4,
-        backgroundColor: theme.surface.outlineColor,
-        ...props.style,
-      }
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get role() { return local.role ?? "separator" },
+      get style(): StyleDesc {
+        return {
+          height: 1,
+          marginTop: 4,
+          marginBottom: 4,
+          backgroundColor: theme.surface.outlineColor,
+          ...local.style,
+        }
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export function GlassMenuShortcut(props: HostProps & { children?: JSX.Element }): JSX.Element {
+  const [local, rest] = splitProps(props, ["style", "children"])
   const theme = useGlassTheme()
-  return jsx("div", {
-    ...props,
-    get style(): StyleDesc {
-      return { ...props.style }
-    },
-    get children() {
-      return textOr(props.children, () => ({
-        color: theme.surface.mutedTextColor,
-        fontSize: 11,
-        fontWeight: "500",
-      }))
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      get style(): StyleDesc {
+        return { ...local.style }
+      },
+      get children() {
+        return textOr(local.children, () => ({
+          color: theme.surface.mutedTextColor,
+          fontSize: 11,
+          fontWeight: "500",
+        }))
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 const GlassMenuSubContext = createContext<{
@@ -1631,9 +2001,15 @@ export function GlassMenuSub(props: GlassMenuSubProps): JSX.Element {
   const popup = useGlassPopup({
     open: () => props.open,
     defaultOpen: props.defaultOpen,
-    onOpenChange: props.onOpenChange,
+    onOpenChange: (next) => props.onOpenChange?.(next),
     opening: "grow",
-    tempo: parentMenu.popup.tempo,
+    tempo: () => parentMenu.popup.tempo(),
+  })
+  onCleanup(parentMenu.popup.registerChildPopup(popup))
+  createEffect(() => {
+    if (!parentMenu.popup.open() && popup.open()) {
+      popup.setOpen(false, false)
+    }
   })
   return createComponent(GlassMenuSubContext.Provider, {
     value: { popup, parentMenu },
@@ -1648,70 +2024,93 @@ export function GlassMenuSub(props: GlassMenuSubProps): JSX.Element {
 }
 
 export function GlassMenuSubTrigger(props: HostProps & { disabled?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
+  const [local, rest] = splitProps(props, [
+    "disabled",
+    "style",
+    "role",
+    "onMouseEnter",
+    "onClick",
+    "children",
+    "ref",
+  ])
   const sub = useContext(GlassMenuSubContext)
   if (!sub) throw new Error("GlassMenuSubTrigger must be used inside <GlassMenuSub>")
   const theme = useGlassTheme()
   const itemId = ++solidMenuSeq
-  const trigger = () => {
-    if (!props.disabled) sub.popup.setOpen(true)
+  const openSub = () => {
+    if (!local.disabled) sub.popup.setOpen(true)
   }
-  onCleanup(sub.parentMenu.register({ id: itemId, disabled: () => Boolean(props.disabled), trigger }))
+  const closeSub = () => {
+    sub.popup.setOpen(false, false)
+  }
+  onCleanup(
+    sub.parentMenu.register({
+      id: itemId,
+      isDisabled: () => Boolean(local.disabled),
+      trigger: openSub,
+      openSub,
+      closeSub,
+    })
+  )
 
-  return jsx("div", {
-    ref(el: HostElement) {
-      sub.popup.anchorRef.current = el
-      props.ref?.(el)
-    },
-    role: "menuitem",
-    get "aria-expanded"() { return sub.popup.open() },
-    get "aria-disabled"() { return props.disabled || undefined },
-    onMouseEnter(e: EventPayload) {
-      props.onMouseEnter?.(e)
-      if (!props.disabled) {
-        sub.parentMenu.setActiveId(itemId)
-        sub.popup.setOpen(true)
-      }
-    },
-    onClick(e: EventPayload) {
-      props.onClick?.(e)
-      if (!props.disabled) sub.popup.setOpen(!sub.popup.open())
-    },
-    get style(): StyleDesc {
-      const highlighted = sub.parentMenu.activeId() === itemId || sub.popup.open()
-      const hoverBg =
-        theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
-      return {
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 10,
-        height: 32,
-        paddingLeft: 10,
-        paddingRight: 10,
-        borderRadius: 12,
-        width: "100%",
-        backgroundColor: highlighted ? hoverBg : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-        cursor: props.disabled ? "default" : "pointer",
-        userSelect: "none",
-        ...props.style,
-      }
-    },
-    get children() {
-      return [
-        textOr(props.children, () => ({
-          color: theme.surface.textColor,
-          fontSize: 13,
-          fontWeight: "500",
-        })),
-        jsx("text", {
-          get style() { return { color: theme.surface.mutedTextColor, fontSize: 12 } },
-          children: "▸",
-        }),
-      ] as unknown as JSX.Element
-    },
-  })
+  return jsx(
+    "div",
+    mergeProps(rest, {
+      ref(el: HostElement) {
+        sub.popup.anchorRef.current = el
+        local.ref?.(el)
+      },
+      get role() { return local.role ?? "menuitem" },
+      get "aria-expanded"() { return sub.popup.open() },
+      get "aria-disabled"() { return local.disabled || undefined },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        if (!local.disabled) {
+          sub.parentMenu.setActiveId(itemId)
+          sub.popup.setOpen(true)
+        }
+      },
+      onClick(e: EventPayload) {
+        local.onClick?.(e)
+        if (!local.disabled) sub.popup.setOpen(!sub.popup.open())
+      },
+      get style(): StyleDesc {
+        const highlighted = sub.parentMenu.activeId() === itemId || sub.popup.open()
+        const hoverBg =
+          theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          borderRadius: 12,
+          width: "100%",
+          backgroundColor: highlighted ? hoverBg : "transparent",
+          opacity: local.disabled ? 0.45 : 1,
+          cursor: local.disabled ? "default" : "pointer",
+          userSelect: "none",
+          ...local.style,
+        }
+      },
+      get children() {
+        return [
+          textOr(local.children, () => ({
+            color: theme.surface.textColor,
+            fontSize: 13,
+            fontWeight: "500",
+          })),
+          jsx("text", {
+            get style() { return { color: theme.surface.mutedTextColor, fontSize: 12 } },
+            children: "▸",
+          }),
+        ] as unknown as JSX.Element
+      },
+    }) as Record<string, unknown>
+  )
 }
 
 export interface GlassMenuSubContentProps extends HostProps {
@@ -1726,43 +2125,68 @@ export interface GlassMenuSubContentProps extends HostProps {
 }
 
 export function GlassMenuSubContent(props: GlassMenuSubContentProps): JSX.Element {
+  const [local, rest] = splitProps(props, ["side", "align", "sideOffset", "surfaceStyle", "onKeyDown"])
   const sub = useContext(GlassMenuSubContext)
   if (!sub) throw new Error("GlassMenuSubContent must be used inside <GlassMenuSub>")
-  const subState = createMenuState(sub.popup, sub.parentMenu.closeAll)
+  const subState = createMenuState(
+    sub.popup,
+    sub.parentMenu.closeAll,
+    sub.parentMenu.rootPopup
+  )
 
   return createComponent(GlassMenuContext.Provider, {
     value: subState,
     get children() {
       return createComponent(
         GlassPopupSurface,
-        mergeProps(props, {
+        mergeProps(rest, {
           popup: sub.popup,
           role: "menu",
-          get side() { return props.side ?? "right" },
-          get align() { return props.align ?? "start" },
-          get sideOffset() { return props.sideOffset ?? 6 },
+          priority: 2,
+          get side() { return local.side ?? "right" },
+          get align() { return local.align ?? "start" },
+          get sideOffset() { return local.sideOffset ?? 6 },
           get surfaceStyle(): StyleDesc {
             return {
               padding: 6,
               gap: 2,
               minWidth: 170,
               borderRadius: GLASS_RADII.menu,
-              ...props.surfaceStyle,
+              ...local.surfaceStyle,
             }
           },
           onKeyDown(event: KeyEvent) {
-            props.onKeyDown?.(event)
+            local.onKeyDown?.(event)
+            if (event.defaultPrevented) return
             if (event.key === "left" || event.key === "ArrowLeft") {
               event.preventDefault()
-              sub.popup.setOpen(false)
+              sub.popup.setOpen(false, false)
+            } else if (event.key === "right" || event.key === "ArrowRight") {
+              if (subState.openSubmenu()) event.preventDefault()
             } else if (event.key === "down" || event.key === "ArrowDown") {
               event.preventDefault()
               subState.move(1)
             } else if (event.key === "up" || event.key === "ArrowUp") {
               event.preventDefault()
               subState.move(-1)
-            } else if (isGlassActivateKey(event.key)) {
-              if (subState.activateHighlighted()) event.preventDefault()
+            } else if (event.key === "Home" || event.key === "home") {
+              event.preventDefault()
+              subState.first()
+            } else if (event.key === "End" || event.key === "end") {
+              event.preventDefault()
+              subState.last()
+            } else if (!event.isHeld && isGlassActivateKey(event.key)) {
+              const wasRootOpen = subState.rootPopup.open()
+              if (subState.activateHighlighted()) {
+                if (
+                  (event.key === "space" || event.key === " ") &&
+                  wasRootOpen &&
+                  !subState.rootPopup.open()
+                ) {
+                  subState.rootPopup.suppressNextSpaceKeyUp.current = true
+                }
+                event.preventDefault()
+              }
             }
           },
         })

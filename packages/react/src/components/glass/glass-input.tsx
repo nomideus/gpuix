@@ -3,11 +3,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react"
 import type { ReactElement, ReactNode } from "react"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassProps, Props, PublicInstance, StyleDesc } from "../../types/host.js"
+import { buttonProps } from "../button.js"
 import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -200,15 +202,13 @@ export const GlassInput = forwardRef<PublicInstance, GlassInputProps>(
         {showClear ? (
           <GlassLayer
             defaults={GLASS_OPTICS_PRESETS.button}
-            variant="clear"
+            variant={material}
             material={material}
             cohesion={10}
             cohesionGroup={`input-${cohesionGroup}`}
             interactive
-            role="button"
             aria-label={clearLabel}
-            tabIndex={0}
-            onClick={handleClear}
+            {...buttonProps({ onClick: handleClear })}
             style={{
               display: "flex",
               alignItems: "center",
@@ -247,6 +247,8 @@ export function GlassInputError({
   const normalizedMatch = Boolean(match)
   const [prevMatch, setPrevMatch] = useState(normalizedMatch)
   const [visible, setVisible] = useState(normalizedMatch)
+  const onShownChangeRef = useRef(onShownChange)
+  onShownChangeRef.current = onShownChange
 
   if (prevMatch !== normalizedMatch) {
     setPrevMatch(normalizedMatch)
@@ -255,14 +257,14 @@ export function GlassInputError({
 
   useEffect(() => {
     setVisible(normalizedMatch)
-    onShownChange?.(normalizedMatch)
+    onShownChangeRef.current?.(normalizedMatch)
     if (!normalizedMatch || hideAfter <= 0) return
     const timer = setTimeout(() => {
       setVisible(false)
-      onShownChange?.(false)
+      onShownChangeRef.current?.(false)
     }, hideAfter)
     return () => clearTimeout(timer)
-  }, [normalizedMatch, hideAfter, onShownChange])
+  }, [normalizedMatch, hideAfter])
 
   if (!visible) return null
 

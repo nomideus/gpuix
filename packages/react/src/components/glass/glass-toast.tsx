@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useId,
   useState,
 } from "react"
 import type { ReactElement, ReactNode } from "react"
@@ -53,7 +54,6 @@ export interface GlassToasterProps {
   title?: ReactNode
   labels?: { less?: string; clear?: string }
   offset?: number
-  shortcut?: string | null
   "aria-label"?: string
   tint?: number
   blur?: number
@@ -87,6 +87,7 @@ export function GlassToaster({
   toaster: customToaster,
   side = "top",
   align = "end",
+  gather = true,
   maxVisible = 3,
   expanded: forcedExpanded = false,
   title,
@@ -100,19 +101,32 @@ export function GlassToaster({
 }: GlassToasterProps): ReactElement | null {
   const store = customToaster ?? toast
   const { surface } = useGlassTheme()
+  const toastGroup = useId()
   const [records, setRecords] = useState<ToastRecord[]>(() => store.getToasts())
   const [isExpanded, setIsExpanded] = useState(forcedExpanded)
 
   useEffect(() => {
     store.setMaxVisible(maxVisible)
     setRecords(store.getToasts())
-    return store.subscribe(setRecords)
+    const unsub = store.subscribe(setRecords)
+    return () => {
+      unsub()
+      store.resumeTimers()
+    }
   }, [maxVisible, store])
+
+  useEffect(() => {
+    if (records.length === 0) {
+      store.resumeTimers()
+      if (!forcedExpanded) setIsExpanded(false)
+    }
+  }, [forcedExpanded, records.length, store])
 
   const effectiveExpanded = forcedExpanded || isExpanded
   const visible = effectiveExpanded ? records : records.slice(0, maxVisible)
   if (visible.length === 0) return null
 
+  const gathered = gather && !effectiveExpanded
   const justifyContent =
     side === "top" ? "flex-start" : "flex-end"
   const alignItems =
@@ -148,7 +162,7 @@ export function GlassToaster({
         style={{
           display: "flex",
           flexDirection: side === "top" ? "column" : "column-reverse",
-          gap: 8,
+          gap: gathered ? 4 : 8,
           width: 340,
           pointerEvents: "auto",
         }}
@@ -201,7 +215,13 @@ export function GlassToaster({
               {children ? (
                 children(record, itemMeta)
               ) : (
-                <GlassToast tint={tint} blur={blur} optics={optics} />
+                <GlassToast
+                  tint={tint}
+                  blur={blur}
+                  optics={optics}
+                  cohesion={gathered && visible.length > 1 ? 10 : 0}
+                  cohesionGroup={gathered && visible.length > 1 ? toastGroup : undefined}
+                />
               )}
             </ToastItemContext.Provider>
           )
@@ -216,6 +236,8 @@ export interface GlassToastProps {
   tint?: number
   blur?: number
   optics?: GlassProps["optics"]
+  cohesion?: number
+  cohesionGroup?: string
   style?: StyleDesc
   children?: ReactNode
 }
@@ -225,14 +247,17 @@ export function GlassToast({
   tint = 0.6,
   blur = 10.25,
   optics,
+  cohesion,
+  cohesionGroup,
   style,
   children,
 }: GlassToastProps): ReactElement | null {
+  const { surface } = useGlassTheme()
   const ctx = useContext(ToastItemContext)
   if (!ctx) return null
   const { record, toaster } = ctx
-  const { surface } = useGlassTheme()
   const badge = toastTypeBadge(record.type)
+  const role = record.type === "error" || record.priority === "assertive" ? "alert" : "status"
 
   return (
     <GlassLayer
@@ -243,7 +268,9 @@ export function GlassToast({
       tintAlpha={tint}
       blur={blur}
       optics={optics}
-      role="status"
+      cohesion={cohesion}
+      cohesionGroup={cohesionGroup}
+      role={role}
       style={{
         display: "flex",
         flexDirection: "row",
