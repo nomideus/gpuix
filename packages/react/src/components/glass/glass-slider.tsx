@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useRef, useState } from "react"
 import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
+import { clampGlassSliderValue as clampAndStep, glassSliderKeyValue } from "@gpuix/native/glass"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -23,15 +24,6 @@ export interface GlassRangeSliderProps {
 
 const THUMB_WIDTH = 36
 const THUMB_HEIGHT = 24
-
-function clampAndStep(raw: number, min: number, max: number, step: number): number {
-  const safeMax = max <= min ? min + 1 : max
-  const clamped = Math.min(safeMax, Math.max(min, raw))
-  if (step <= 0 || !Number.isFinite(step)) return clamped
-  const stepped = min + Math.round((clamped - min) / step) * step
-  const rounded = Number(stepped.toFixed(6))
-  return Math.min(safeMax, Math.max(min, rounded))
-}
 
 export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps>(
   function GlassRangeSlider(
@@ -134,28 +126,8 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
     const handleKeyDown = useCallback(
       (event: KeyEvent) => {
         if (disabled) return
-        switch (event.key) {
-          case "left":
-          case "ArrowLeft":
-          case "down":
-          case "ArrowDown":
-            commitValue(currentValue - step)
-            break
-          case "right":
-          case "ArrowRight":
-          case "up":
-          case "ArrowUp":
-            commitValue(currentValue + step)
-            break
-          case "home":
-          case "Home":
-            commitValue(min)
-            break
-          case "end":
-          case "End":
-            commitValue(max)
-            break
-        }
+        const next = glassSliderKeyValue(event.key, currentValue, min, max, step)
+        if (next !== undefined) commitValue(next)
       },
       [commitValue, currentValue, disabled, max, min, step]
     )
