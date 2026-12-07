@@ -383,7 +383,7 @@ describe("Liquid Glass (@gpuix/react)", () => {
       expect(darkGlass.props.material).toBe("tinted")
       expect(darkGlass.props.surfaceColor).toBe(GLASS_SURFACES.dark.surfaceColor)
       expect(darkGlass.props.tintColor).toBe(GLASS_SURFACES.dark.tintColor)
-      expect(darkGlass.props.tintAlpha).toBe(0.24)
+      expect(darkGlass.props.tintAlpha).toBe(0.12)
       expect(darkGlass.props.borderColor).toBe(GLASS_SURFACES.dark.borderColor)
 
       h.render(

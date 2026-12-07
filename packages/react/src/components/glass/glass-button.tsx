@@ -65,7 +65,7 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
     const tintAlpha =
       rest.tintAlpha ??
       rest.optics?.tintAlpha ??
-      (variant === "prominent" ? 0.44 : variant === "tinted" ? 0.34 : 0.08)
+      (variant === "prominent" ? 0.44 : variant === "tinted" ? surface.tintedButtonAlpha : 0.08)
 
     const textColor = variant === "prominent" ? "#ffffff" : surface.textColor
     const buttonStyle: StyleDesc = {

@@ -14,6 +14,10 @@ Ported from
 The lens renders on macOS (Metal) and Linux (wgpu) from one WGSL shader; the
 Metal build translates it with naga. Windows draws nothing for `<glass>`.
 
+- `material="tinted"` is frosted glass with a tint, not an opaque surface: it
+  refracts and blurs the backdrop (12px when `blur` is unset), and `edgeClear`
+  thins the tint toward the rim. Dark themes use a lighter tint
+  (`GLASS_SURFACES.dark.tintedAlpha`) so the backdrop still shows through
 - `optics` overrides a component's preset, and explicit props override `optics`
 - `GlassLayer` takes `defaults` for presets that `optics` should override
 - the lens fades with `opacity` on itself and on every ancestor

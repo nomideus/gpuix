@@ -224,7 +224,9 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
       },
       get tintAlpha() {
         return rest.tintAlpha ?? rest.optics?.tintAlpha ??
-          (variant() === "prominent" ? 0.44 : variant() === "tinted" ? 0.34 : 0.08)
+          (variant() === "prominent"
+            ? 0.44
+            : variant() === "tinted" ? theme.surface.tintedButtonAlpha : 0.08)
       },
       get interactive() { return local.interactive ?? !isDisabled() },
       get disabled() { return isDisabled() },

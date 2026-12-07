@@ -21,6 +21,10 @@ export interface GlassSurfaceTokens {
   surfaceColor: string
   tintColor: string
   clearTintColor: string
+  /** `tintAlpha` of the tinted material. Lower on dark, where the dark tint would hide the backdrop. */
+  tintedAlpha: number
+  /** `tintAlpha` of a tinted `GlassButton`. */
+  tintedButtonAlpha: number
   borderColor: string
   outlineColor: string
   textColor: string
@@ -34,6 +38,8 @@ export const GLASS_SURFACES: Record<GlassAppearance, GlassSurfaceTokens> = {
     surfaceColor: "#f7f9fc",
     tintColor: "#eef2f8",
     clearTintColor: "#ffffff",
+    tintedAlpha: 0.24,
+    tintedButtonAlpha: 0.34,
     borderColor: "rgba(255, 255, 255, 0.45)",
     outlineColor: "rgba(15, 23, 42, 0.09)",
     textColor: "#0f172a",
@@ -45,6 +51,8 @@ export const GLASS_SURFACES: Record<GlassAppearance, GlassSurfaceTokens> = {
     surfaceColor: "#0f172a",
     tintColor: "#1e293b",
     clearTintColor: "#f8fafc",
+    tintedAlpha: 0.12,
+    tintedButtonAlpha: 0.2,
     borderColor: "rgba(255, 255, 255, 0.24)",
     outlineColor: "rgba(255, 255, 255, 0.08)",
     textColor: "#f8fafc",
@@ -83,7 +91,7 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
     bendMode: "edge",
     frost: 0.24,
     edgeClear: 0.62,
-    tintAlpha: 0.24,
+    // No tintAlpha: it comes from the surface's `tintedAlpha`, per appearance.
     rim: 0.85,
     mirror: 0.25,
     shadowOpacity: 0.1,
@@ -254,7 +262,7 @@ export function resolveGlassLayerProps(options: ResolveGlassLayerOptions): {
       tintColor:
         resolved.tintColor ??
         (material === "tinted" ? surface.tintColor : surface.clearTintColor),
-      tintAlpha: resolved.tintAlpha ?? (material === "tinted" ? 0.24 : 0.06),
+      tintAlpha: resolved.tintAlpha ?? (material === "tinted" ? surface.tintedAlpha : 0.06),
       borderColor: resolved.borderColor ?? surface.borderColor,
       outlineColor: resolved.outlineColor ?? surface.outlineColor,
     },

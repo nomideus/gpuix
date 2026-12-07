@@ -34,8 +34,10 @@ and primary-button-only slider dragging.
 ```
 
 Optical values resolve in this order: explicit props, `optics`, component
-presets. `bendMode` selects `edge`, `radial`, or `bezel`. `material="clear"`
-samples the backdrop; `material="tinted"` uses the procedural surface instead.
+presets. `bendMode` selects `edge`, `radial`, or `bezel`. Both materials
+refract the backdrop. `material="tinted"` also frosts it (12px when `blur` is
+unset) and lays `tintColor` over it, thinning toward the rim by `edgeClear`.
+Its default `tintAlpha` comes from the theme: `0.24` light, `0.12` dark.
 `tintAlpha` is tint strength, not element opacity. `style.opacity` fades the
 whole lens and shadow and composes with ancestor opacity. Non-representable
 32-bit numeric optical values fall back to defaults.

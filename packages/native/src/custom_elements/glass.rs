@@ -815,13 +815,13 @@ fn build_liquid_glass_primitive(
         };
 
     let is_clear = config.material == GlassMaterial::Clear;
-    let textured = is_clear;
     let strength = config.strength.clamp(0.0, 2.0);
-    let clear_factor = if textured { 1.0 } else { 0.0 };
 
-    let mut flags = 0u32;
-    if textured {
-        flags |= gpui::LiquidGlass::FLAG_TEXTURED;
+    // Both materials refract the backdrop, as Liquid Glass does: tinted is
+    // frosted glass with a tint over it, never an opaque surface.
+    let mut flags = gpui::LiquidGlass::FLAG_TEXTURED;
+    if !is_clear {
+        flags |= gpui::LiquidGlass::FLAG_TINTED;
     }
     if config.shadow_flush {
         flags |= gpui::LiquidGlass::FLAG_SHADOW_FLUSH;
@@ -837,7 +837,7 @@ fn build_liquid_glass_primitive(
     if outline_width_css > 0.0 {
         flags |= gpui::LiquidGlass::FLAG_HAS_OUTLINE;
     }
-    if textured && config.mirror > 0.0 {
+    if config.mirror > 0.0 {
         flags |= gpui::LiquidGlass::FLAG_MIRROR_ENABLED;
     }
 
@@ -848,6 +848,8 @@ fn build_liquid_glass_primitive(
     let refract = config.refract.unwrap_or(default_refract);
     let frost_blur_css = config.blur.unwrap_or(match config.bend_mode {
         GlassBendMode::Radial => 18.0,
+        // Tinted glass blurs what it covers, so text over it stays legible.
+        _ if !is_clear => 12.0,
         _ => 0.0,
     });
     let frost_cover = config
@@ -945,7 +947,7 @@ fn build_liquid_glass_primitive(
         config.radial.max(0.0) * f32::from(viewport_size_css.height).max(body_h_css) / unit_css;
 
     let reach_css = (body_h_css * 0.55).clamp(24.0, 90.0);
-    let mirror_strength = (strength * config.mirror.max(0.0) * clear_factor).min(1.5);
+    let mirror_strength = (strength * config.mirror.max(0.0)).min(1.5);
     let mirror_depth_du = (0.28_f32 * body_w_css.min(body_h_css) * 0.5).max(8.0) / unit_css;
     let mirror_reach_du = reach_css / unit_css;
 
@@ -1699,5 +1701,40 @@ mod tests {
         assert!(prim.bounds.size.width.0 > prim.body_bounds.size.width.0);
         assert!(prim.metrics[0] > 0.0);
         assert!((prim.refraction_b[3] * (40.0 / 120.0) - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn tinted_material_refracts_the_backdrop() {
+        let build = |material: &str| {
+            let raw = HashMap::from([("material".to_string(), serde_json::json!(material))]);
+            let config = GlassConfig::from_raw_props(&raw);
+            let registry: SharedGlassRegistry = Default::default();
+            let bounds = Bounds {
+                origin: gpui::point(gpui::px(20.0), gpui::px(20.0)),
+                size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+            };
+            build_liquid_glass_primitive(
+                1,
+                bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                2.0,
+                1.0,
+                None,
+                &config,
+                &GlassAnimState::default(),
+                &registry,
+            )
+            .0
+        };
+        let tinted = build("tinted");
+        assert_ne!(tinted.flags & gpui::LiquidGlass::FLAG_TEXTURED, 0);
+        assert_ne!(tinted.flags & gpui::LiquidGlass::FLAG_TINTED, 0);
+        // Unset `blur` still frosts a tinted edge lens.
+        assert!(tinted.refraction_b[3] > 0.0);
+
+        let clear = build("clear");
+        assert_ne!(clear.flags & gpui::LiquidGlass::FLAG_TEXTURED, 0);
+        assert_eq!(clear.flags & gpui::LiquidGlass::FLAG_TINTED, 0);
+        assert_eq!(clear.refraction_b[3], 0.0);
     }
 }

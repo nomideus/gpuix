@@ -112,11 +112,17 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
     const app = createTestRoot({ width: 320, height: 200 })
     app.render(() => (
       <GlassProvider appearance={appearance()}>
-        <GlassLayer refract={refract()} style={{ width: 100, height: 40 }} />
+        <div>
+          <GlassLayer refract={refract()} style={{ width: 100, height: 40 }} />
+          <GlassLayer material="tinted" style={{ width: 100, height: 40 }} />
+          <GlassButton variant="tinted">Tinted</GlassButton>
+        </div>
       </GlassProvider>
     ))
-    const [layer] = app.renderer.findByType("glass")
+    const [layer, tinted, button] = app.renderer.findByType("glass")
     expect(layer!.customProps?.surfaceColor).toBe("#f7f9fc")
+    expect(tinted!.customProps?.tintAlpha).toBe(0.24)
+    expect(button!.customProps?.tintAlpha).toBe(0.34)
     app.flushSync(() => {
       setAppearance("dark")
       setRefract(44)
@@ -124,6 +130,9 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
     const updated = app.renderer.getElement(layer!.id)!
     expect(updated.customProps?.surfaceColor).toBe("#0f172a")
     expect(updated.customProps?.refract).toBe(44)
+    // Dark glass takes a lower tint, or the dark tint hides the backdrop.
+    expect(app.renderer.getElement(tinted!.id)!.customProps?.tintAlpha).toBe(0.12)
+    expect(app.renderer.getElement(button!.id)!.customProps?.tintAlpha).toBe(0.2)
     app.unmount()
   })
 
