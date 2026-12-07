@@ -234,6 +234,12 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
             ? local.accentColor ?? "#0a84ff"
             : variant() === "tinted" ? theme.surface.tintColor : theme.surface.clearTintColor)
       },
+      // The opaque reduced-transparency surface paints surfaceColor; a
+      // prominent button keeps its accent there, or its white text vanishes.
+      get surfaceColor() {
+        return rest.surfaceColor ?? rest.optics?.surfaceColor ??
+          (variant() === "prominent" ? local.accentColor ?? "#0a84ff" : undefined)
+      },
       get tintAlpha() {
         return rest.tintAlpha ?? rest.optics?.tintAlpha ??
           (variant() === "prominent"
@@ -528,7 +534,8 @@ export function GlassLens(props: GlassLensProps): JSX.Element {
     return value === undefined ? undefined : state.tabRect(value)
   }
   return createComponent(Show, {
-    get when() { return active() !== undefined },
+    // Wait for the list too, or the lens springs in from (0, 0).
+    get when() { return active() !== undefined && state.listRect() !== undefined },
     keyed: true,
     get children() {
       return createComponent(motion.div, {
@@ -713,6 +720,7 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
     get tabIndex() { return disabled() ? -1 : (props.tabIndex ?? 0) },
     onClick() { if (drag.takeClick()) toggle() },
     onKeyDown(event: KeyEvent) {
+      if (event.isHeld) return
       if (isGlassActivateKey(event.key)) toggle()
     },
     onMouseDown(event: EventPayload) {

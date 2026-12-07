@@ -224,10 +224,11 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
   const { value, listRect, tabRects } = useGlassTabsContext("GlassLens")
   const { reducedMotion } = useGlassTheme()
   const activeRect = value !== undefined ? tabRects[value] : undefined
-  if (!activeRect) return null
+  // Wait for the list too, or the lens springs in from (0, 0).
+  if (!activeRect || !listRect) return null
 
-  const left = listRect ? activeRect.x - listRect.x : 0
-  const top = listRect ? activeRect.y - listRect.y : 0
+  const left = activeRect.x - listRect.x
+  const top = activeRect.y - listRect.y
 
   return (
     <motion.div

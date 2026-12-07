@@ -105,6 +105,13 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
         material={resolvedMaterial}
         bendMode={rest.bendMode ?? "edge"}
         tintColor={tintColor}
+        // The opaque reduced-transparency surface paints surfaceColor; a
+        // prominent button keeps its accent there, or its white text vanishes.
+        surfaceColor={
+          rest.surfaceColor ??
+          rest.optics?.surfaceColor ??
+          (variant === "prominent" ? accentColor : undefined)
+        }
         tintAlpha={tintAlpha}
         interactive={interactive ?? !isDisabled}
         disabled={isDisabled}

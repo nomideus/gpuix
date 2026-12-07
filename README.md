@@ -11,10 +11,11 @@ Write a React or Solid tree in TypeScript. GPUIX paints it with Metal, DirectX, 
 Everything above is GPUIX: the glass window, the cards, the schedule,
 and native text.
 
-## Liquid Glass (Linux fork)
+## Liquid Glass
 
-The `feat/liquid-glass` fork adds an in-window backdrop lens through the Linux
-wgpu renderer. Build the native addon from this checkout and its pinned `zed`
+The `feat/liquid-glass` fork adds an in-window backdrop lens, rendered by Metal
+on macOS and wgpu on Linux from one WGSL shader. Windows draws nothing for
+`<glass>`. Build the native addon from this checkout and its pinned `zed`
 submodule; the published native package does not contain this feature. It does
 not sample other desktop windows or require compositor blur.
 

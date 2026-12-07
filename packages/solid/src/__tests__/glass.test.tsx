@@ -147,9 +147,18 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
         <GlassLayer optics={{ refract: 50, shadowOpacity: 0.4 }} shadowOpacity={0.3} />
         <GlassButton optics={{ refract: 51, tintAlpha: 0.3 }}>Go</GlassButton>
         <GlassCard optics={{ blur: 4, frost: 0.5 }}><text>Card</text></GlassCard>
+        <GlassButton variant="tinted">Tinted</GlassButton>
+        <GlassButton variant="prominent" accentColor="#ff2d55">Go</GlassButton>
       </div>
     ))
-    const [layer, button, card] = app.renderer.findByType("glass")
+    const [layer, button, card, tinted, prominent] = app.renderer.findByType("glass")
+    // The button preset must not flatten the tinted frost, and leaves blur to
+    // native's tinted default.
+    expect(tinted!.customProps?.frost).toBe(0.24)
+    expect(tinted!.customProps?.blur).toBeUndefined()
+    // An opaque prominent surface keeps the accent behind its white text.
+    expect(prominent!.customProps?.surfaceColor).toBe("#ff2d55")
+    expect(button!.customProps?.surfaceColor).toBe("#f7f9fc")
     // The clear preset sets refract 37 and shadowOpacity 0.14.
     expect(layer!.customProps?.refract).toBe(50)
     expect(layer!.customProps?.shadowOpacity).toBe(0.3)
@@ -300,6 +309,11 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
       knobBounds.x + knobBounds.width / 2,
       knobBounds.y + knobBounds.height / 2
     )
+    expect(switches).toEqual([true])
+    // A held key repeats keyDown; it must not keep toggling.
+    const switchId = app.renderer.getElement(app.renderer.getElement(knob!.id)!.parentId!)!.parentId!
+    expect(app.renderer.getElement(switchId)!.customProps?.role).toBe("switch")
+    app.renderer.nativeSimulateKeyDown(switchId, "space", true)
     expect(switches).toEqual([true])
 
     // Grab the thumb and drag it past the far end of the track.

@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useState } from "react"
 import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
-import { GlassSwitchDrag } from "@gpuix/native/glass"
+import { GlassSwitchDrag, isGlassActivateKey } from "@gpuix/native/glass"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -75,15 +75,8 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
 
     const handleKeyDown = useCallback(
       (event: KeyEvent) => {
-        if (disabled) return
-        if (
-          event.key === "space" ||
-          event.key === " " ||
-          event.key === "enter" ||
-          event.key === "Enter"
-        ) {
-          toggle()
-        }
+        if (disabled || event.isHeld) return
+        if (isGlassActivateKey(event.key)) toggle()
       },
       [disabled, toggle]
     )

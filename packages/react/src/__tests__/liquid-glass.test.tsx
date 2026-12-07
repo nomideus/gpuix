@@ -359,9 +359,18 @@ describe("Liquid Glass (@gpuix/react)", () => {
           <GlassLayer optics={{ refract: 50, shadowOpacity: 0.4 }} shadowOpacity={0.3} />
           <GlassButton optics={{ refract: 51, tintAlpha: 0.3 }}>Go</GlassButton>
           <GlassCard optics={{ blur: 4, frost: 0.5 }}>Card</GlassCard>
+          <GlassButton variant="tinted">Tinted</GlassButton>
+          <GlassButton variant="prominent" accentColor="#ff2d55">Go</GlassButton>
         </div>
       )
-      const [layer, button, card] = h.findByType("glass")
+      const [layer, button, card, tinted, prominent] = h.findByType("glass")
+      // The button preset must not flatten the tinted frost, and leaves blur to
+      // native's tinted default.
+      expect(tinted!.props.frost).toBe(0.24)
+      expect(tinted!.props.blur).toBeUndefined()
+      // An opaque prominent surface keeps the accent behind its white text.
+      expect(prominent!.props.surfaceColor).toBe("#ff2d55")
+      expect(button!.props.surfaceColor).toBe(GLASS_SURFACES.light.surfaceColor)
       // The clear preset sets refract 37 and shadowOpacity 0.14.
       expect(layer!.props.refract).toBe(50)
       expect(layer!.props.shadowOpacity).toBe(0.3)
@@ -633,6 +642,8 @@ describe("Liquid Glass (@gpuix/react)", () => {
 
       h.emit(switches[0]!.id, "keyDown", { key: "space" })
       expect(h.findByRole("switch")[0]!.props["aria-checked"]).toBe(false)
+      // A held key repeats keyDown; it must not keep toggling.
+      h.emit(switches[0]!.id, "keyDown", { key: "space", isHeld: true })
       expect(changes).toEqual([true, false])
 
       // Disabled switch ignores click and keyboard.

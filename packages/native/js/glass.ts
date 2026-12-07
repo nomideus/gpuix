@@ -96,13 +96,12 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
     mirror: 0.25,
     shadowOpacity: 0.1,
   },
+  // No material, frost or blur: those come from the button variant's preset, so
+  // a tinted button keeps the tinted frost.
   button: {
-    material: "clear",
     bendMode: "edge",
     refract: 37,
     dispersion: 0.12,
-    frost: 0,
-    blur: 0,
     tintAlpha: 0.07,
     shadowOpacity: 0.14,
     shadowSoftness: 30,
