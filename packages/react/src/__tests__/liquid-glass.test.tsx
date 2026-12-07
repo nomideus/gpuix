@@ -1,7 +1,7 @@
 import React, { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import type { EventPayload } from "@gpuix/native"
-import { createRoot, flushSync, handleGpuixEvent } from "../index.js"
+import { Button, Dialog, DialogClose, DialogTrigger, createRoot, flushSync, handleGpuixEvent } from "../index.js"
 import type { NativeRenderer } from "../types/host.js"
 import { createTestRoot, hasNativeTestRenderer } from "../testing.js"
 import {
@@ -441,6 +441,39 @@ describe("Liquid Glass (@gpuix/react)", () => {
       const position = h.findByType("glass")[0]!.props.motionPosition
       expect(position.y).toBe(4)
       expect(position.x).toBeGreaterThan(200)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("runs an asChild child's own onClick when the slot activates it by key", () => {
+    const h = createMockGlassHarness()
+    const save = vi.fn()
+    const open = vi.fn()
+    const changes: boolean[] = []
+    try {
+      h.render(
+        <div>
+          <Dialog open onOpenChange={(value) => changes.push(value)}>
+            <DialogTrigger asChild>
+              <Button testId="open" onClick={open}>Open</Button>
+            </DialogTrigger>
+            <DialogClose asChild>
+              <GlassButton testId="save" onClick={save}>Save</GlassButton>
+            </DialogClose>
+          </Dialog>
+        </div>
+      )
+      const id = (testId: string) => h.findAll((el) => el.props.testId === testId)[0]!.id
+      h.emit(id("save"), "keyDown", { key: "enter" })
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(changes).toEqual([false])
+      h.emit(id("save"), "keyDown", { key: "space" })
+      h.emit(id("save"), "keyUp", { key: "space" })
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(changes).toEqual([false, false])
+      h.emit(id("open"), "keyDown", { key: "enter" })
+      expect(open).toHaveBeenCalledTimes(1)
     } finally {
       h.unmount()
     }
@@ -970,6 +1003,7 @@ describe("Liquid Glass extended component suite", () => {
 
       const clearBtn = h.findByRole("button").find((el) => el.props["aria-label"] === "Clear weave")
       expect(clearBtn).toBeDefined()
+      expect(clearBtn!.props.tabIndex).toBe(0)
       h.emit(clearBtn!.id, "click")
       expect(h.findByType("input")[0]!.props.value).toBe("")
       expect(h.findByRole("alert")).toHaveLength(0)
@@ -1327,6 +1361,39 @@ describe("Liquid Glass extended component suite", () => {
     }
   })
 
+  it("makes every GlassSearch action button a tab stop", async () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(
+        <GlassSearch
+          layersAfter={0}
+          layers={[
+            { value: "fibers", label: "Fibers", items: [{ value: "cotton", label: "Cotton" }] },
+            { value: "dyes", label: "Dyes", items: [] },
+          ]}
+        />
+      )
+      const input = h.findByType("input")[0]!
+      h.emit(input.id, "focus")
+      await flushAsync(0)
+      const hasText = (id: number, needle: string): boolean => {
+        const node = h.getElement(id)
+        return !!node && (node.text === needle || node.children.some((c) => hasText(c, needle)))
+      }
+      const pill = h.findByRole("button").find((el) => hasText(el.id, "Fibers"))!
+      expect(pill.props.tabIndex).toBe(0)
+      h.emit(pill.id, "click")
+      h.emit(h.findByType("input")[0]!.id, "change", { value: "cot" })
+      await flushAsync(0)
+      const byLabel = (label: string) =>
+        h.findByRole("button").find((el) => el.props["aria-label"] === label)!
+      expect(byLabel("Remove Fibers filter").props.tabIndex).toBe(0)
+      expect(byLabel("Clear search").props.tabIndex).toBe(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
   it("handles GlassSlideToConfirm drag confirm, rejected promise reset, and keyboard confirm", async () => {
     const h = createMockGlassHarness()
     let shouldReject = false
@@ -1664,6 +1731,10 @@ describe("Liquid Glass extended component suite", () => {
       const subMenu = h.findByRole("menu")[1]!
       h.emit(subMenu.id, "keyDown", { key: "left" })
       expect(h.findByRole("menu")).toHaveLength(1)
+      // Closing the submenu returns focus to its trigger, which is no tab stop.
+      const subTrigger = h.findByRole("menuitem").find((el) => hasText(el.id, "Transform"))!
+      expect(h.renderer.getFocusedElementId?.()).toBe(subTrigger.id)
+      expect(subTrigger.props.tabIndex).toBe(-1)
       h.emit(menu().id, "keyDown", { key: "down" })
       h.emit(menu().id, "keyDown", { key: "enter" })
       expect(selected).toContain("last")
@@ -1833,7 +1904,6 @@ describe("Liquid Glass extended component suite", () => {
     const errorShown: boolean[] = []
 
     function Probe({ resetKey, rerenderTick }: { resetKey: number; rerenderTick: number }) {
-      const [errVisible, setErrVisible] = useState(true)
       return (
         <div>
           <GlassActionButton
@@ -1861,12 +1931,13 @@ describe("Liquid Glass extended component suite", () => {
               </GlassAccordionItem>
             </GlassAccordionList>
           </GlassAccordion>
+          {/* match stays true and onShownChange is a new function every render,
+              so only the component itself can keep the error hidden. */}
           <GlassInputError
-            match={errVisible}
+            match
             hideAfter={35}
             onShownChange={(shown) => {
               errorShown.push(shown)
-              if (!shown) setErrVisible(false)
             }}
           >
             Too short
@@ -1881,12 +1952,17 @@ describe("Liquid Glass extended component suite", () => {
     try {
       h.render(<Probe resetKey={1} rerenderTick={0} />)
       const actionBtn = h.findAll((el) => el.type === "glass" && el.props.role === "button")[0]!
-      h.emit(actionBtn.id, "layout", { x: 0, y: 0, width: 120, height: 40 })
+      // One layout pass reports once, even though the wrapper row lays out too.
+      const layout = { x: 0, y: 0, width: 120, height: 40 }
+      h.emit(actionBtn.id, "layout", layout)
+      h.emit(actionBtn.parentId!, "layout", layout)
       expect(layoutCalls).toBe(1)
 
-      // Concurrent click while pending does not invoke onAction twice.
-      h.emit(actionBtn.id, "click")
-      h.emit(actionBtn.id, "click")
+      // Two clicks in one React batch: the second must not see a stale "idle".
+      flushSync(() => {
+        handleGpuixEvent({ elementId: actionBtn.id, eventType: "click" }, h.renderer)
+        handleGpuixEvent({ elementId: actionBtn.id, eventType: "click" }, h.renderer)
+      })
       expect(actionCalls).toBe(1)
 
       // Changing resetKey cancels stale in-flight completion.
@@ -1923,6 +1999,7 @@ describe("Liquid Glass extended component suite", () => {
       await flushAsync(60)
       h.render(<Probe resetKey={2} rerenderTick={2} />)
       expect(h.findAll((el) => el.children.some((c) => h.getElement(c)?.text === "Too short"))).toHaveLength(0)
+      expect(errorShown).toEqual([true, false])
     } finally {
       h.unmount()
     }

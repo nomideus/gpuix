@@ -58,11 +58,6 @@ export interface GlassCheckboxProps
     | "style"
     | "children"
     | "onChange"
-    | "onClick"
-    | "onKeyDown"
-    | "onMouseDown"
-    | "onMouseUp"
-    | "onMouseLeave"
   > {
   checked?: boolean
   defaultChecked?: boolean
@@ -71,7 +66,6 @@ export interface GlassCheckboxProps
   onCheckedChange?: (checked: boolean) => void
   label?: JSX.Element
   description?: JSX.Element
-  name?: string
   shape?: GlassCheckboxShape
   size?: GlassCheckboxSize
   color?: string
@@ -105,7 +99,6 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
     "onCheckedChange",
     "label",
     "description",
-    "name",
     "shape",
     "size",
     "color",
@@ -120,6 +113,11 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
     "aria-label",
     "aria-labelledby",
     "aria-describedby",
+    "onClick",
+    "onMouseDown",
+    "onMouseUp",
+    "onMouseLeave",
+    "onKeyDown",
   ])
   const ctxTheme = useGlassTheme()
   const surface = () => (local.theme ? GLASS_SURFACES[local.theme] : ctxTheme.surface)
@@ -155,13 +153,24 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
       get "aria-labelledby"() { return local["aria-labelledby"] },
       get "aria-describedby"() { return local["aria-describedby"] },
       get tabIndex() { return disabled() ? -1 : (local.tabIndex ?? 0) },
-      onClick: toggle,
+      onClick(event: EventPayload) {
+        local.onClick?.(event)
+        toggle()
+      },
       onMouseDown(event: EventPayload) {
+        local.onMouseDown?.(event)
         if (!disabled() && event.button === 0) setPressed(true)
       },
-      onMouseUp() { setPressed(false) },
-      onMouseLeave() { setPressed(false) },
+      onMouseUp(event: EventPayload) {
+        local.onMouseUp?.(event)
+        setPressed(false)
+      },
+      onMouseLeave(event: EventPayload) {
+        local.onMouseLeave?.(event)
+        setPressed(false)
+      },
       onKeyDown(event: KeyEvent) {
+        local.onKeyDown?.(event)
         if (disabled() || event.defaultPrevented || event.isHeld) return
         if (isGlassActivateKey(event.key)) {
           event.preventDefault()
@@ -803,6 +812,7 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
   )
 
   const clearBehavior = buttonProps({
+    tabIndex: 0,
     get disabled() { return disabled() || readOnly() },
     onClick() {
       if (disabled() || readOnly()) return

@@ -208,7 +208,7 @@ export const GlassInput = forwardRef<PublicInstance, GlassInputProps>(
             cohesionGroup={`input-${cohesionGroup}`}
             interactive
             aria-label={clearLabel}
-            {...buttonProps({ onClick: handleClear })}
+            {...buttonProps({ onClick: handleClear, tabIndex: 0 })}
             style={{
               display: "flex",
               alignItems: "center",

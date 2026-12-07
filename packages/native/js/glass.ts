@@ -709,6 +709,10 @@ export interface GlassMenuNavigation {
 
 export function createGlassMenuNavigation(): GlassMenuNavigation {
   const items: GlassMenuNavEntry[] = []
+  // Live registrations per id. A re-registration updates the entry in place and
+  // keeps its position; the entry leaves only when the last registration disposes,
+  // so an older cleanup cannot remove the newer one.
+  const registrations = new Map<number, number>()
 
   return {
     register(entry) {
@@ -718,13 +722,20 @@ export function createGlassMenuNavigation(): GlassMenuNavigation {
         existing.trigger = entry.trigger
         existing.openSub = entry.openSub
         existing.closeSub = entry.closeSub
-        return () => {
-          const idx = items.findIndex((i) => i.id === entry.id)
-          if (idx >= 0) items.splice(idx, 1)
-        }
+      } else {
+        items.push(entry)
       }
-      items.push(entry)
+      registrations.set(entry.id, (registrations.get(entry.id) ?? 0) + 1)
+      let disposed = false
       return () => {
+        if (disposed) return
+        disposed = true
+        const left = (registrations.get(entry.id) ?? 1) - 1
+        if (left > 0) {
+          registrations.set(entry.id, left)
+          return
+        }
+        registrations.delete(entry.id)
         const idx = items.findIndex((i) => i.id === entry.id)
         if (idx >= 0) items.splice(idx, 1)
       }
@@ -1107,6 +1118,7 @@ export interface Toaster<Node = unknown> {
   dismiss: (id?: string, reason?: ToastDismissReason) => void
   clear: () => void
   setMaxVisible: (max: number) => void
+  /** Pauses are counted, so one hovered toaster is not resumed by another. */
   pauseTimers: () => void
   resumeTimers: () => void
   getToasts: () => ToastRecord<Node>[]
@@ -1177,7 +1189,7 @@ export function createToaster<Node = unknown>(
   const defaultDuration = defaults.duration ?? 5000
   let maxVisible = Math.max(1, defaults.maxVisible ?? 3)
   let seq = 0
-  let paused = false
+  let pauses = 0
   let records: ToastRecord<Node>[] = []
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const remaining = new Map<string, number>()
@@ -1185,6 +1197,8 @@ export function createToaster<Node = unknown>(
   const listeners = new Set<(toasts: ToastRecord<Node>[]) => void>()
 
   const notify = () => {
+    // Nothing left to hover: a pause whose toaster unmounted must not stall the next toast.
+    if (records.length === 0) pauses = 0
     syncTimers()
     const snapshot = records.map((r) => ({ ...r }))
     for (const listener of [...listeners]) listener(snapshot)
@@ -1222,7 +1236,7 @@ export function createToaster<Node = unknown>(
     const visibleIds = new Set(visible.map((r) => r.id))
 
     for (const id of [...timers.keys()]) {
-      if (!visibleIds.has(id) || paused) {
+      if (!visibleIds.has(id) || pauses > 0) {
         const start = startedAt.get(id)
         const left = remaining.get(id)
         if (start !== undefined && left !== undefined) {
@@ -1232,7 +1246,7 @@ export function createToaster<Node = unknown>(
       }
     }
 
-    if (paused) return
+    if (pauses > 0) return
 
     for (const rec of visible) {
       if (rec.type === "loading" || !Number.isFinite(rec.duration) || rec.duration <= 0) {
@@ -1307,7 +1321,10 @@ export function createToaster<Node = unknown>(
     const nextPriority =
       opts.priority ??
       (opts.type !== undefined && opts.type !== existing.type ? undefined : existing.priority)
-    show({ ...existingOpts, duration: undefined, priority: nextPriority, ...opts, id })
+    // Only a loading toast's Infinity resets to the type's default; a chosen
+    // finite duration stays.
+    const duration = Number.isFinite(existingOpts.duration) ? existingOpts.duration : undefined
+    show({ ...existingOpts, duration, priority: nextPriority, ...opts, id })
   }
 
   toaster.dismiss = (id, reason = "programmatic") => {
@@ -1388,14 +1405,13 @@ export function createToaster<Node = unknown>(
   }
 
   toaster.pauseTimers = () => {
-    if (paused) return
-    paused = true
+    pauses += 1
     syncTimers()
   }
 
   toaster.resumeTimers = () => {
-    if (!paused) return
-    paused = false
+    if (pauses === 0) return
+    pauses -= 1
     syncTimers()
   }
 
@@ -1609,6 +1625,10 @@ export function setGlassSweepPull(progress: number, from?: GlassSweepFrom): void
   emitSweep()
 }
 
+function reportSweepChangeError(error: unknown): void {
+  console.error("GlassSweep: change() failed", error)
+}
+
 export function sweepPage(options: GlassSweepOptions): boolean {
   let changeCalled = false
   let workDone = !options.work
@@ -1621,7 +1641,19 @@ export function sweepPage(options: GlassSweepOptions): boolean {
     if (pendingSweepCommit === commitPending) {
       pendingSweepCommit = null
     }
-    return options.change?.()
+    // One reporting path for sync throws and async rejections. Rethrowing from the
+    // sweep's timer would crash a process without an uncaughtException handler.
+    let result: unknown
+    try {
+      result = options.change?.()
+    } catch (error) {
+      reportSweepChangeError(error)
+      return undefined
+    }
+    if (result && typeof (result as Promise<unknown>).then === "function") {
+      ;(result as Promise<unknown>).then(undefined, reportSweepChangeError)
+    }
+    return result
   }
 
   const workObserver = options.work
@@ -1705,13 +1737,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
 
         if (!changed && progress >= 0.35) {
           changed = true
-          let result: unknown
-          try {
-            result = invokeChange()
-          } catch (err) {
-            resetSweepIdle()
-            throw err
-          }
+          const result = invokeChange()
           if (result && typeof (result as Promise<unknown>).then === "function") {
             changeWait = Promise.race([
               Promise.resolve(result).catch(() => undefined),

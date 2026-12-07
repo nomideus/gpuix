@@ -18,7 +18,6 @@ export interface GlassCheckboxProps extends Omit<Props, "onChange" | "children">
   onCheckedChange?: (checked: boolean) => void
   label?: ReactNode
   description?: ReactNode
-  name?: string
   shape?: GlassCheckboxShape
   size?: GlassCheckboxSize
   color?: string

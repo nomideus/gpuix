@@ -286,15 +286,21 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
     const popup = popupProp ?? contextPopup
     const { surface } = useGlassTheme()
 
+    // Keyed on the stable bounds ref, not the popup object: that object changes with
+    // the anchor size, and native reports layout only when the surface size changes,
+    // so clearing on every anchor change would leave the bounds empty.
+    const surfaceBounds = popup?.surfaceBounds
+    const open = Boolean(popup?.open)
     useEffect(() => {
-      if (!popup || !popup.open) {
-        if (popup) popup.surfaceBounds.current = null
+      if (!surfaceBounds) return
+      if (!open) {
+        surfaceBounds.current = null
         return
       }
       return () => {
-        popup.surfaceBounds.current = null
+        surfaceBounds.current = null
       }
-    }, [popup, popup?.open])
+    }, [surfaceBounds, open])
 
     if (!popup || !popup.open) return null
 

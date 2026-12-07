@@ -187,6 +187,71 @@ describe("@gpuix/native/glass shared primitives", () => {
     t.clear()
   })
 
+  it("keeps a finite duration across toaster.update and resets only a loading Infinity", () => {
+    const t = createToaster<unknown>({ duration: 5000 })
+    const id = t({ title: "Uploading", duration: 10_000 })
+    t.update(id, { title: "Still uploading" })
+    expect(t.getToasts().find((r) => r.id === id)!.duration).toBe(10_000)
+    const loadingId = t.loading("Saving")
+    t.update(loadingId, { type: "success", title: "Saved" })
+    expect(t.getToasts().find((r) => r.id === loadingId)!.duration).toBe(5000)
+    t.clear()
+  })
+
+  it("counts timer pauses, so one toaster resuming does not release another's pause", () => {
+    vi.useFakeTimers()
+    try {
+      const t = createToaster<unknown>({ duration: 100 })
+      t("Hello")
+      t.pauseTimers()
+      t.pauseTimers()
+      t.resumeTimers()
+      vi.advanceTimersByTime(500)
+      expect(t.getToasts()).toHaveLength(1)
+      t.resumeTimers()
+      vi.advanceTimersByTime(500)
+      expect(t.getToasts()).toHaveLength(0)
+      // An unmatched resume does not go negative and pause the next pause early.
+      t.resumeTimers()
+      t("Again")
+      vi.advanceTimersByTime(500)
+      expect(t.getToasts()).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps a menu entry registered until its last registration disposes", () => {
+    const nav = createGlassMenuNavigation()
+    const entry = { id: 7, isDisabled: () => false, trigger: () => {} }
+    const disposeOld = nav.register(entry)
+    const disposeNew = nav.register({ ...entry })
+    // React StrictMode and Solid re-runs dispose the older registration last.
+    disposeOld()
+    disposeOld()
+    expect(nav.entries().map((e) => e.id)).toEqual([7])
+    disposeNew()
+    expect(nav.entries()).toEqual([])
+  })
+
+  it("reports a failing sweep change() instead of throwing from the sweep", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const syncError = new Error("sync change")
+      const asyncError = new Error("async change")
+      expect(
+        sweepPage({ work: Promise.resolve(), change: () => { throw syncError } })
+      ).toBe(false)
+      expect(
+        sweepPage({ work: Promise.resolve(), change: () => Promise.reject(asyncError) })
+      ).toBe(false)
+      await new Promise((r) => setTimeout(r, 10))
+      expect(errors.mock.calls.map((call) => call[1])).toEqual([syncError, asyncError])
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
   it("shares menu navigation ordering, disabled skipping, submenus, and key activation claims", () => {
     const nav = createGlassMenuNavigation()
     const fired: string[] = []

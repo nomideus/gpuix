@@ -249,7 +249,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             {activeLayer ? (
               <div
                 aria-label={`Remove ${activeLayer.label} filter`}
-                {...buttonProps({ onClick: () => selectLayer(null) })}
+                {...buttonProps({ onClick: () => selectLayer(null), tabIndex: 0 })}
                 style={{
                   display: "flex",
                   flexDirection: "row",
@@ -320,6 +320,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               interactive
               aria-label="Clear search"
               {...buttonProps({
+                tabIndex: 0,
                 onClick: () => {
                   setQuery("")
                   onQueryChange?.("")
@@ -363,6 +364,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   cohesionGroup={cohesionGroup}
                   interactive
                   {...buttonProps({
+                    tabIndex: 0,
                     onClick: () => selectLayer(selected ? null : layer.value),
                   })}
                   style={{

@@ -270,7 +270,9 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
             get disabled() { return Boolean(local.disabled) },
             get role() { return local.role ?? "button" },
             get tabIndex() {
-              return local.disabled || state() === "pending" ? -1 : (local.tabIndex ?? 0)
+              // Pending keeps the tab stop, as React does: focus must not fall off a
+              // button the user just activated.
+              return local.disabled ? -1 : (local.tabIndex ?? 0)
             },
             get "aria-disabled"() { return Boolean(local.disabled || state() === "pending") || undefined },
             onLayout: handleLayout,
@@ -501,8 +503,9 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
   const hoverBg = () =>
     theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
   const showPopup = () => query().trim().length > 0 || (focused() && hits().length > 0)
-  const chipButton = buttonProps({ onClick: () => selectLayer(null) })
+  const chipButton = buttonProps({ tabIndex: 0, onClick: () => selectLayer(null) })
   const clearButton = buttonProps({
+    tabIndex: 0,
     onClick() {
       setQuery("")
       props.onQueryChange?.("")
@@ -562,6 +565,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                         return jsx(
                           "div",
                           mergeProps(chipButton, {
+                            get "aria-label"() { return `Remove ${activeLayer()!.label} filter` },
                             get style(): StyleDesc {
                               return {
                                 display: "flex",
@@ -682,6 +686,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                   children: (layer) => {
                     const selected = () => activeLayerValue() === layer.value
                     const pillBehavior = buttonProps({
+                      tabIndex: 0,
                       onClick: () => selectLayer(selected() ? null : layer.value),
                     })
                     return createComponent(

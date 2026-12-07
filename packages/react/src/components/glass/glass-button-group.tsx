@@ -352,7 +352,12 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
         if (isDisabled) return
         onClick?.(event)
       },
+      // Claim before the passed handler, as buttonProps does, so the composed
+      // click of an outer asChild slot is not lost to an inner claim.
       onKeyDown: (event: KeyEvent) => {
+        const activate =
+          !asChild && !!onClick && !isDisabled && event.key === "enter" && !event.isHeld &&
+          claimGlassKeyActivation(event)
         onKeyDown?.(event)
         if (event.defaultPrevented) return
         if (group?.moveFocus(itemId, event.key)) {
@@ -360,32 +365,17 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
           return
         }
         if (asChild) return
-        if (
-          onClick &&
-          !isDisabled &&
-          event.key === "enter" &&
-          !event.isHeld &&
-          claimGlassKeyActivation(event)
-        ) {
-          onClick(event as unknown as EventPayload)
-        }
+        if (activate) onClick!(event as unknown as EventPayload)
         if (!isDisabled && event.key === "space") {
           event.preventDefault()
         }
       },
       onKeyUp: (event: KeyEvent) => {
+        const activate =
+          !asChild && !!onClick && !isDisabled && isGlassActivateKey(event.key) &&
+          event.key !== "enter" && claimGlassKeyActivation(event)
         onKeyUp?.(event)
-        if (asChild) return
-        if (
-          onClick &&
-          !isDisabled &&
-          !event.defaultPrevented &&
-          isGlassActivateKey(event.key) &&
-          event.key !== "enter" &&
-          claimGlassKeyActivation(event)
-        ) {
-          onClick(event as unknown as EventPayload)
-        }
+        if (activate && !event.defaultPrevented) onClick!(event as unknown as EventPayload)
       },
     }
 

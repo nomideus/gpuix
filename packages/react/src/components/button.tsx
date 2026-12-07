@@ -41,26 +41,24 @@ export function buttonProps({
     onClick: (event: EventPayload) => {
       if (!disabled) onClick?.(event)
     },
+    // Claim before calling the passed handler. Under `asChild` this element's
+    // `onClick` is the composed child + slot click, and the passed handler is the
+    // slot's own buttonProps; the outer claim must win or the child's click is lost.
     onKeyDown: (event: KeyEvent) => {
+      const activate =
+        !!onClick && !disabled && event.key === "enter" && !event.isHeld &&
+        claimGlassKeyActivation(event)
       onKeyDown?.(event)
       if (disabled || event.defaultPrevented) return
-      if (onClick && event.key === "enter" && !event.isHeld && claimGlassKeyActivation(event)) {
-        onClick(event)
-      }
+      if (activate) onClick!(event)
       // Space would otherwise scroll or type; it fires on release.
       if (event.key === "space") event.preventDefault()
     },
     onKeyUp: (event: KeyEvent) => {
+      const activate =
+        !!onClick && !disabled && event.key === "space" && claimGlassKeyActivation(event)
       onKeyUp?.(event)
-      if (
-        onClick &&
-        !disabled &&
-        !event.defaultPrevented &&
-        event.key === "space" &&
-        claimGlassKeyActivation(event)
-      ) {
-        onClick(event)
-      }
+      if (activate && !event.defaultPrevented) onClick!(event)
     },
   }
 }

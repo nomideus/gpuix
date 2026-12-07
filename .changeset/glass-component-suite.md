@@ -7,10 +7,10 @@
 Fix Liquid Glass component suite reliability, keyboard/pointer interactions,
 React/Solid parity, and reduced-transparency droplet rendering:
 
-- **Breaking/behavioral**: remove no-op `pullPage` and `warmSweep` exports from
-  `@gpuix/native/glass`, `@gpuix/react`, and `@gpuix/solid`; change
-  `Checkbox`/`GlassCheckbox` uncontrolled `defaultChecked` default from `true` to
-  `false`
+- **API cleanup before release** (none of these shipped; `liquid-glass.md`
+  already makes this a minor release): remove no-op `pullPage` and `warmSweep`
+  exports from `@gpuix/native/glass`, `@gpuix/react`, and `@gpuix/solid`; make
+  `Checkbox`/`GlassCheckbox` start unchecked when `defaultChecked` is unset
 - **Toasts (`@gpuix/native/glass`, React, Solid)**: exclude JSX elements when
   normalizing `toast(...)` options, allow `toaster.update` to replace `title` and
   reset loading `Infinity` duration, preserve branch `duration` in `toast.promise`,

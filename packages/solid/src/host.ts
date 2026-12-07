@@ -70,6 +70,14 @@ export class HostElement {
   id = 0
   mounted = false
   style: StyleDesc = {}
+  /** The element's own style, before a parent component's overlay. */
+  ownStyle: StyleDesc = {}
+  /**
+   * Style a parent component lays over this element, like an `asChild` slot.
+   * It is kept apart from `ownStyle`, so the element's own reactive style
+   * updates merge with it instead of replacing it.
+   */
+  styleOverlay: StyleDesc | undefined = undefined
 
   constructor(readonly type: ElementType) {}
 
@@ -151,6 +159,17 @@ function customPropAllowed(node: HostElement, name: string): boolean {
   return !BUILT_IN_TYPES.has(node.type) || isUniversalProp(name)
 }
 
+/** Lay `overlay` over the element's own style; `undefined` removes it. */
+export function setHostStyleOverlay(node: HostElement, overlay: StyleDesc | undefined): void {
+  node.styleOverlay = overlay
+  applyHostStyle(node)
+}
+
+function applyHostStyle(node: HostElement): void {
+  node.style = node.styleOverlay ? { ...node.ownStyle, ...node.styleOverlay } : node.ownStyle
+  if (node.root && node.mounted) node.root.mutations.setStyle(node.id, node.style)
+}
+
 export function setHostProperty(
   node: HostNode,
   name: string,
@@ -161,8 +180,8 @@ export function setHostProperty(
     return
   }
   if (name === "style") {
-    node.style = isStyle(value) ? value : {}
-    if (node.root && node.mounted) node.root.mutations.setStyle(node.id, node.style)
+    node.ownStyle = isStyle(value) ? value : {}
+    applyHostStyle(node)
     return
   }
   if (value === undefined) node.props.delete(name)

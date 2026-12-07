@@ -137,6 +137,15 @@ export function GlassToaster(props: GlassToasterProps): JSX.Element {
   const [records, setRecords] = createSignal<ToastRecord[]>(store().getToasts())
   const [expanded, setExpanded] = createSignal(Boolean(props.expanded))
 
+  // This toaster's own hover pause; it releases only that, never another toaster's.
+  let pausedHere = false
+  const setPaused = (paused: boolean) => {
+    if (pausedHere === paused) return
+    pausedHere = paused
+    if (paused) store().pauseTimers()
+    else store().resumeTimers()
+  }
+
   createEffect(() => {
     const s = store()
     s.setMaxVisible(props.maxVisible ?? 3)
@@ -144,13 +153,16 @@ export function GlassToaster(props: GlassToasterProps): JSX.Element {
     const unsub = s.subscribe(setRecords)
     onCleanup(() => {
       unsub()
-      s.resumeTimers()
+      // An unmounted region never receives mouseLeave.
+      if (pausedHere) s.resumeTimers()
+      pausedHere = false
     })
   })
 
   createEffect(() => {
     if (records().length === 0) {
-      store().resumeTimers()
+      // The store drops every pause once it is empty.
+      pausedHere = false
       if (!props.expanded) setExpanded(false)
     }
   })
@@ -189,11 +201,11 @@ export function GlassToaster(props: GlassToasterProps): JSX.Element {
             role: "region",
             get "aria-label"() { return props["aria-label"] ?? "Notifications" },
             onMouseEnter() {
-              store().pauseTimers()
+              setPaused(true)
               if (records().length > 1) setExpanded(true)
             },
             onMouseLeave() {
-              store().resumeTimers()
+              setPaused(false)
               if (!props.expanded) setExpanded(false)
             },
             get style(): StyleDesc {

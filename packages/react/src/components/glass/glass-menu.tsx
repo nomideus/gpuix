@@ -886,6 +886,9 @@ export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style
         role="menuitem"
         aria-expanded={sub.popup.open}
         aria-disabled={disabled || undefined}
+        // Focusable but not a tab stop: closing the submenu returns focus here, and
+        // keys then bubble to the parent menu's content.
+        tabIndex={-1}
         {...props}
         onMouseEnter={(event: EventPayload) => {
           onMouseEnter?.(event)
@@ -1070,7 +1073,8 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
             if (event.defaultPrevented) return
             if (event.key === "left" || event.key === "ArrowLeft") {
               event.preventDefault()
-              sub.popup.setOpen(false, false)
+              // Restore focus to the trigger, or the unmounted surface leaves nothing focused.
+              sub.popup.setOpen(false)
             } else if (event.key === "right" || event.key === "ArrowRight") {
               if (openActiveSubmenu()) event.preventDefault()
             } else if (event.key === "down" || event.key === "ArrowDown") {

@@ -2063,6 +2063,9 @@ export function GlassMenuSubTrigger(props: HostProps & { disabled?: boolean; chi
       get role() { return local.role ?? "menuitem" },
       get "aria-expanded"() { return sub.popup.open() },
       get "aria-disabled"() { return local.disabled || undefined },
+      // Focusable but not a tab stop: closing the submenu returns focus here, and
+      // keys then bubble to the parent menu's content.
+      get tabIndex() { return (rest as HostProps).tabIndex ?? -1 },
       onMouseEnter(e: EventPayload) {
         local.onMouseEnter?.(e)
         if (!local.disabled) {
@@ -2160,7 +2163,8 @@ export function GlassMenuSubContent(props: GlassMenuSubContentProps): JSX.Elemen
             if (event.defaultPrevented) return
             if (event.key === "left" || event.key === "ArrowLeft") {
               event.preventDefault()
-              sub.popup.setOpen(false, false)
+              // Restore focus to the trigger, or the unmounted surface leaves nothing focused.
+              sub.popup.setOpen(false)
             } else if (event.key === "right" || event.key === "ArrowRight") {
               if (subState.openSubmenu()) event.preventDefault()
             } else if (event.key === "down" || event.key === "ArrowDown") {

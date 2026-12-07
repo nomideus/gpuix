@@ -1731,4 +1731,107 @@ describe("Solid Liquid Glass extended suite", () => {
       h.unmount()
     }
   })
+
+  it("keeps asChild layout across the child's own style updates and pending tab stops", async () => {
+    const h = createSolidMockHarness()
+    const [color, setColor] = createSignal("#111111")
+    let finish!: () => void
+    try {
+      h.render(() => (
+        <div>
+          <GlassButton asChild>
+            <div testId="slot" style={{ color: color() }}>Child</div>
+          </GlassButton>
+          <GlassActionButton onAction={() => new Promise<void>((resolve) => { finish = resolve })}>
+            Run
+          </GlassActionButton>
+        </div>
+      ))
+      setColor("#222222")
+      h.root.flush()
+      const slot = h.findAll((el) => el.props.testId === "slot")[0]!
+      expect(slot.style.color).toBe("#222222")
+      expect(slot.style.display).toBe("flex")
+      expect(slot.style.justifyContent).toBe("center")
+
+      const action = () =>
+        h.findAll((el) => el.type === "glass" && el.props.role === "button" && h.hasText(el.id, "Run"))[0]
+      const run = action()!
+      h.emit(run.id, "click")
+      // Pending keeps the tab stop, as in React; only aria-disabled changes.
+      expect(h.getElement(run.id)!.props.tabIndex).toBe(0)
+      expect(h.getElement(run.id)!.props["aria-disabled"]).toBe(true)
+      finish()
+      await flushAsync(5)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("makes GlassInput and GlassSearch action buttons tab stops", async () => {
+    const h = createSolidMockHarness()
+    try {
+      h.render(() => (
+        <div>
+          <GlassInput aria-label="Name" defaultValue="abc" clearLabel="Clear name" />
+          <GlassSearch
+            layersAfter={0}
+            layers={[
+              { value: "fibers", label: "Fibers", items: [{ value: "cotton", label: "Cotton" }] },
+              { value: "dyes", label: "Dyes", items: [] },
+            ]}
+          />
+        </div>
+      ))
+      const byLabel = (label: string) =>
+        h.findByRole("button").find((el) => el.props["aria-label"] === label)!
+      expect(byLabel("Clear name").props.tabIndex).toBe(0)
+      const search = h.findAll((el) => el.type === "input" && el.props.role === "combobox")[0]!
+      h.emit(search.id, "focus")
+      await flushAsync(0)
+      h.root.flush()
+      const pill = h.findByRole("button").find((el) => h.hasText(el.id, "Fibers"))!
+      expect(pill.props.tabIndex).toBe(0)
+      h.emit(pill.id, "click")
+      h.emit(search.id, "change", { value: "cot" })
+      expect(byLabel("Remove Fibers filter").props.tabIndex).toBe(0)
+      expect(byLabel("Clear search").props.tabIndex).toBe(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("returns focus to the submenu trigger when ArrowLeft closes the submenu", () => {
+    const h = createSolidMockHarness()
+    try {
+      h.render(() => (
+        <GlassMenu>
+          <GlassMenuTrigger>Actions</GlassMenuTrigger>
+          <GlassMenuContent>
+            <GlassMenuItem>First</GlassMenuItem>
+            <GlassMenuSub>
+              <GlassMenuSubTrigger>Transform</GlassMenuSubTrigger>
+              <GlassMenuSubContent>
+                <GlassMenuItem>Rotate</GlassMenuItem>
+              </GlassMenuSubContent>
+            </GlassMenuSub>
+          </GlassMenuContent>
+        </GlassMenu>
+      ))
+      const trigger = h.findByRole("button")[0]!
+      h.emit(trigger.id, "keyDown", { key: "enter" })
+      const menu = () => h.findByRole("menu")[0]!
+      h.emit(menu().id, "keyDown", { key: "down" })
+      h.emit(menu().id, "keyDown", { key: "down" })
+      h.emit(menu().id, "keyDown", { key: "right" })
+      expect(h.findByRole("menu")).toHaveLength(2)
+      h.emit(h.findByRole("menu")[1]!.id, "keyDown", { key: "left" })
+      expect(h.findByRole("menu")).toHaveLength(1)
+      const subTrigger = h.findByRole("menuitem").find((el) => h.hasText(el.id, "Transform"))!
+      expect(h.getFocusedId()).toBe(subTrigger.id)
+      expect(subTrigger.props.tabIndex).toBe(-1)
+    } finally {
+      h.unmount()
+    }
+  })
 })

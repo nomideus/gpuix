@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react"
 import type { ReactElement, ReactNode } from "react"
@@ -104,23 +105,34 @@ export function GlassToaster({
   const toastGroup = useId()
   const [records, setRecords] = useState<ToastRecord[]>(() => store.getToasts())
   const [isExpanded, setIsExpanded] = useState(forcedExpanded)
+  // This toaster's own hover pause; it releases only that, never another toaster's.
+  const pausedRef = useRef(false)
+  const setPaused = (paused: boolean) => {
+    if (pausedRef.current === paused) return
+    pausedRef.current = paused
+    if (paused) store.pauseTimers()
+    else store.resumeTimers()
+  }
 
   useEffect(() => {
     store.setMaxVisible(maxVisible)
     setRecords(store.getToasts())
-    const unsub = store.subscribe(setRecords)
-    return () => {
-      unsub()
-      store.resumeTimers()
-    }
+    return store.subscribe(setRecords)
   }, [maxVisible, store])
+
+  // An unmounted region never receives mouseLeave.
+  useEffect(() => () => {
+    if (pausedRef.current) store.resumeTimers()
+    pausedRef.current = false
+  }, [store])
 
   useEffect(() => {
     if (records.length === 0) {
-      store.resumeTimers()
+      // The store drops every pause once it is empty.
+      pausedRef.current = false
       if (!forcedExpanded) setIsExpanded(false)
     }
-  }, [forcedExpanded, records.length, store])
+  }, [forcedExpanded, records.length])
 
   const effectiveExpanded = forcedExpanded || isExpanded
   const visible = effectiveExpanded ? records : records.slice(0, maxVisible)
@@ -152,11 +164,11 @@ export function GlassToaster({
         role="region"
         aria-label={ariaLabel}
         onMouseEnter={() => {
-          store.pauseTimers()
+          setPaused(true)
           if (records.length > 1) setIsExpanded(true)
         }}
         onMouseLeave={() => {
-          store.resumeTimers()
+          setPaused(false)
           if (!forcedExpanded) setIsExpanded(false)
         }}
         style={{

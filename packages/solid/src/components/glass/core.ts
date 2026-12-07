@@ -49,7 +49,7 @@ import type {
   GlassTempo,
 } from "@gpuix/native/glass"
 import type { GlassDroplet, GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
-import { isHostElement, setHostProperty, type HostElement } from "../../host.js"
+import { isHostElement, setHostStyleOverlay, type HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
 import { jsx } from "../../jsx-runtime.js"
 import { buttonProps } from "../button.js"
@@ -272,8 +272,6 @@ const SIZE_STYLES: Record<
   xl: { height: 64, paddingLeft: 28, paddingRight: 28, fontSize: 18, gap: 12 },
 }
 
-const asChildBaseStyles = new WeakMap<HostElement, StyleDesc>()
-
 export function GlassButton(props: GlassButtonProps): JSX.Element {
   const [local, rest] = splitProps(props, [
     "variant",
@@ -381,24 +379,13 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
           if (local.asChild) {
             const child = local.children
             if (isHostElement(child)) {
-              let baseStyle = asChildBaseStyles.get(child)
-              if (!baseStyle) {
-                baseStyle = { ...child.style }
-                asChildBaseStyles.set(child, baseStyle)
-              }
-              setHostProperty(
-                child,
-                "style",
-                {
-                  ...baseStyle,
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: size().gap,
-                },
-                child.style
-              )
+              setHostStyleOverlay(child, {
+                display: "flex",
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: size().gap,
+              })
             }
             return child
           }
