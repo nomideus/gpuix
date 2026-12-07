@@ -74,7 +74,10 @@ the lens with a rounded, opaque `surfaceColor`, without backdrop sampling,
 refraction or shadow. It does not enable reduced motion: the opaque surface
 keeps the lens's spring position, stretch and pull unless `reducedMotion` is
 also active. The surface color's alpha is ignored; explicit element/ancestor
-opacity still applies, for fades and disabled controls.
+opacity still applies, for fades and disabled controls. The fallback preserves
+`borderColor` and `borderWidth` so a selected lens remains distinct from a
+same-colored tab list; the border follows opacity as well. An explicit zero
+border width or transparent border color still hides the border.
 Linux's XDG Settings portal has no standardized reduced-transparency key, so
 applications must expose this setting explicitly. These system integrations
 are Linux-only; no macOS or Windows accessibility support is claimed here.

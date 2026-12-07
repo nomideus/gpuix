@@ -1275,6 +1275,7 @@ impl gpui::Element for LiquidGlassElement {
 
 fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::PaintQuad {
     let [r, g, b, _] = primitive.surface_color;
+    let [border_r, border_g, border_b, border_alpha] = primitive.border_color;
     gpui::fill(
         primitive
             .body_bounds
@@ -1291,6 +1292,14 @@ fn opaque_glass_quad(primitive: &gpui::LiquidGlass, scale_factor: f32) -> gpui::
             .corner_radii
             .map(|radius| gpui::px(radius.0 / scale_factor)),
     )
+    // metrics[2] is design units per logical pixel.
+    .border_widths(gpui::px(primitive.lighting_b[3] / primitive.metrics[2]))
+    .border_color(gpui::Rgba {
+        r: border_r,
+        g: border_g,
+        b: border_b,
+        a: border_alpha * primitive.opacity,
+    })
 }
 
 pub struct GlassElement {
@@ -1794,6 +1803,9 @@ mod tests {
             "opaque",
             "opaque-travel",
             "opaque-reduced-motion",
+            "opaque-dark",
+            "opaque-dark-no-border",
+            "opaque-dark-faded",
         ]
         .iter()
         .enumerate()
@@ -1817,6 +1829,12 @@ mod tests {
                 config.reduced_motion = false;
                 config.motion_position = Some([0.0, 0.0]);
             }
+            if index >= 6 {
+                // Match the dark tab list and selected lens: both use #0f172a.
+                config.surface_color = [15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 1.0];
+                config.border_color = Some([1.0, 1.0, 1.0, 0.24]);
+                config.border_width = Some(if index == 7 { 0.0 } else { 1.0 });
+            }
             anim.step(
                 &config,
                 now + std::time::Duration::from_millis(index as u64 * 16),
@@ -1829,7 +1847,14 @@ mod tests {
                         size(ScaledPixels(12.0), ScaledPixels(180.0)),
                     ),
                     content_mask: mask,
-                    background: gpui::rgb(if col % 2 == 0 { 0xe9c46a } else { 0x264653 }).into(),
+                    background: gpui::rgb(if index >= 6 {
+                        0x0f172a
+                    } else if col % 2 == 0 {
+                        0xe9c46a
+                    } else {
+                        0x264653
+                    })
+                    .into(),
                     ..Default::default()
                 });
             }
@@ -1838,7 +1863,7 @@ mod tests {
                 bounds,
                 size(px(480.0), px(180.0)),
                 1.0,
-                1.0,
+                if index == 8 { 0.5 } else { 1.0 },
                 None,
                 &config,
                 &anim,
@@ -1850,6 +1875,8 @@ mod tests {
                     bounds: quad.bounds.scale(1.0),
                     content_mask: mask,
                     background: quad.background,
+                    border_color: quad.border_color,
+                    border_widths: quad.border_widths.scale(1.0),
                     corner_radii: quad
                         .corner_radii
                         .map(|radius| ScaledPixels(f32::from(*radius))),
@@ -1902,6 +1929,18 @@ mod tests {
                 "opaque surface must hide every stripe, even with a transparent surfaceColor"
             );
         }
+        let edge = (55 * 480 + 100) * 4;
+        let inside = (80 * 480 + 100) * 4;
+        assert_eq!(&rendered[6][inside..inside + 4], &[15, 23, 42, 255]);
+        assert_eq!(&rendered[7][edge..edge + 4], &[15, 23, 42, 255]);
+        assert!(
+            rendered[6][edge] > rendered[7][edge] + 20,
+            "the selected dark lens must be visible on a same-colored opaque tab list"
+        );
+        assert!(
+            rendered[8][edge] > rendered[7][edge] && rendered[8][edge] < rendered[6][edge],
+            "the opaque border must still respect element opacity"
+        );
     }
 
     #[test]
@@ -2079,6 +2118,7 @@ mod tests {
             let opaque = opaque_glass_quad(&scaled, scale);
             assert_eq!(opaque.bounds.origin.x, gpui::px(20.0));
             assert_eq!(opaque.bounds.size.width, gpui::px(108.0));
+            assert_eq!(opaque.border_widths.top, gpui::px(1.0));
         }
     }
 
