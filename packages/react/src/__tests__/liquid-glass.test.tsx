@@ -46,6 +46,7 @@ import {
   GlassDropdownMenuLabel,
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
+  GlassEffectContainer,
   GlassInput,
   GlassInputError,
   GlassLayer,
@@ -2022,6 +2023,34 @@ describe("Liquid Glass extended component suite", () => {
       h.render(<Probe resetKey={2} rerenderTick={2} />)
       expect(h.findAll((el) => el.children.some((c) => h.getElement(c)?.text === "Too short"))).toHaveLength(0)
       expect(errorShown).toEqual([true, false])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders GlassEffectContainer as native <glassgroup> wrapping sibling and nested glass", () => {
+    const h = createMockGlassHarness()
+    try {
+      let clicked = 0
+      h.render(
+        <GlassEffectContainer
+          style={{ display: "flex", flexDirection: "column", gap: 12, padding: 16 }}
+          onClick={() => clicked++}
+        >
+          <GlassCard>
+            <GlassCardTitle>Grouped Card</GlassCardTitle>
+            <GlassButton>Inner</GlassButton>
+          </GlassCard>
+          <GlassLayer variant="clear" style={{ width: 80, height: 32 }} />
+        </GlassEffectContainer>
+      )
+      const groups = h.findByType("glassgroup")
+      expect(groups).toHaveLength(1)
+      expect(groups[0]!.style.display).toBe("flex")
+      expect(groups[0]!.style.gap).toBe(12)
+      expect(h.findByType("glass").length).toBeGreaterThanOrEqual(3)
+      h.emit(groups[0]!.id, "click")
+      expect(clicked).toBe(1)
     } finally {
       h.unmount()
     }

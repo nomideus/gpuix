@@ -12,6 +12,7 @@ import type {
   InputProps,
   MarkdownProps,
   Props,
+  GlassGroupProps,
   GlassProps,
   SvgProps,
   TextareaProps,
@@ -42,6 +43,7 @@ export namespace JSX {
     diff: DiffProps
     markdown: MarkdownProps
     glass: GlassProps
+    glassgroup: GlassGroupProps
     "virtual-list": VirtualListProps
   }
 }

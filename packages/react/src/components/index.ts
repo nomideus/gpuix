@@ -39,6 +39,7 @@ export const gpuixComponents = {
   textarea: "textarea",
   anchored: "anchored",
   glass: "glass",
+  glassgroup: "glassgroup",
   "virtual-list": "virtual-list",
 } as const
 

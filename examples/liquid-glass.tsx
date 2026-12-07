@@ -37,6 +37,7 @@ import {
   GlassDropdownMenuLabel,
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
+  GlassEffectContainer,
   GlassInput,
   GlassInputError,
   GlassLayer,
@@ -206,7 +207,7 @@ export function App() {
         />
 
         {/* Foreground interactive Liquid Glass showcase */}
-        <div
+        <GlassEffectContainer
           style={{
             position: "relative",
             width: "100%",
@@ -738,7 +739,7 @@ export function App() {
               </div>
             </GlassTabPanel>
           </GlassTabs>
-        </div>
+        </GlassEffectContainer>
 
         <GlassToaster />
         <GlassSweepHost />

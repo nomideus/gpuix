@@ -129,6 +129,7 @@ export type {
   ElementBounds,
   GlassBendMode,
   GlassDroplet,
+  GlassGroupProps,
   GlassMaterial,
   GlassOptics,
   GlassProps,

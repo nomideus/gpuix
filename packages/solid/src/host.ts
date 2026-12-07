@@ -135,6 +135,7 @@ function isElementType(type: string): type is ElementType {
     case "diff":
     case "markdown":
     case "glass":
+    case "glassgroup":
     case "virtual-list":
       return true
     default:

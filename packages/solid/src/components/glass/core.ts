@@ -48,10 +48,17 @@ import type {
   GlassSurfaceTokens,
   GlassTempo,
 } from "@gpuix/native/glass"
-import type { GlassDroplet, GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
+import type {
+  GlassDroplet,
+  GlassGroupProps,
+  GlassProps,
+  HostProps,
+  KeyEvent,
+  StyleDesc,
+} from "@gpuix/native/host"
 import { isHostElement, setHostStyleOverlay, type HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
-import { jsx } from "../../jsx-runtime.js"
+import { jsx, type SolidHostProps } from "../../jsx-runtime.js"
 import { buttonProps } from "../button.js"
 import {
   Dialog,
@@ -242,6 +249,20 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
       ref(element: HostElement) { local.ref?.(element) },
     }) as Record<string, unknown>
   )
+}
+
+// ── Effect Container ─────────────────────────────────────────────────
+
+export interface GlassEffectContainerProps extends SolidHostProps<GlassGroupProps> {}
+
+/**
+ * Groups descendant Liquid Glass surfaces so sibling and nested lenses share a
+ * single backdrop snapshot without splitting render passes or refracting each
+ * other. Portaled/deferred overlays (`GlassDialog`, `GlassPopover`, `GlassMenu`,
+ * `GlassSelect`, `GlassToaster`) still capture fresh snapshots on top.
+ */
+export function GlassEffectContainer(props: GlassEffectContainerProps): JSX.Element {
+  return jsx("glassgroup", props as Record<string, unknown>)
 }
 
 // ── Button ───────────────────────────────────────────────────────────

@@ -255,6 +255,7 @@ export type ElementType =
   | "diff"
   | "markdown"
   | "glass"
+  | "glassgroup"
   | "virtual-list"
   /** A native element another crate added with `register_custom_element`.
    *  Those names always contain a `-`. */
@@ -759,6 +760,8 @@ export interface GlassProps extends HostProps, GlassOptics {
   hovered?: boolean
   disabled?: boolean
 }
+
+export type GlassGroupProps = HostProps
 
 export type MutationHost = Pick<GpuixRenderer, "applyBatch">
 export type WindowSizeHost = Pick<GpuixRenderer, "getWindowSize">

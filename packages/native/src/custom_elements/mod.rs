@@ -291,6 +291,7 @@ const RESERVED_ELEMENT_TYPES: &[&str] = &[
     "diff",
     "markdown",
     "glass",
+    "glassgroup",
 ];
 
 /// Why [`register_custom_element`] refused a factory.
@@ -414,6 +415,7 @@ impl CustomElementRegistry {
         registry.register(Box::new(diff::DiffFactory));
         registry.register(Box::new(markdown::MarkdownFactory));
         registry.register(Box::new(glass::GlassFactory));
+        registry.register(Box::new(glass::GlassGroupFactory));
         for make in registered_factories() {
             registry.register(make());
         }
@@ -699,6 +701,10 @@ mod tests {
         assert_eq!(
             register_custom_element(|| Box::new(NamedFactory("markdown"))),
             Err(RegisterCustomElementError::Reserved("markdown".into()))
+        );
+        assert_eq!(
+            register_custom_element(|| Box::new(NamedFactory("glassgroup"))),
+            Err(RegisterCustomElementError::Reserved("glassgroup".into()))
         );
 
         register_custom_element(|| Box::new(NamedFactory("test-twice"))).unwrap();

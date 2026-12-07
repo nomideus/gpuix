@@ -74,41 +74,38 @@ No pixel change. GPUIX only.
 
 No pixel change. zed, wgpu and Metal.
 
-- **Group by dependency.** Glass reads `t_backdrop`, not the render target, so
-  a glass batch whose backdrop is still valid can draw inside the main pass.
-  Track the union of bounds painted since the last snapshot. A batch whose
-  sample rect does not intersect it reuses the snapshot: no copy, no pass break.
-  Overlapping glass that must see glass beneath it takes its own snapshot.
-- **Backdrop atlas.** Today every batch copies into the backdrop's top-left
-  corner, so batches overwrite each other. Give each batch region its own slot,
-  copy all regions of a group in one pass, and build the mips once. Each
-  instance gets its slot offset next to `backdrop_rect`.
-- **Only the mip levels used.** The CPU knows the deepest LOD a batch samples
-  (`frost_blur`, mirror reach, `unit`). Build that many levels, usually 3–5,
-  not 8–10.
-- **Container API (`GlassEffectContainer` / `GlassBackdropGroup`).** Real UIs
-  nest glass controls inside glass parents (sliders, inputs, and buttons inside
-  `GlassCard`; switches inside a `GlassLayer` toolbar; `GlassLens` inside
-  `GlassTabs`). Automatic overlap detection alone still triggers per-child
-  snapshots for these nested elements. Glass inside one container shares a
-  single backdrop and does not refract sibling glass, eliminating nesting
-  chains and serving as the prerequisite for real merging.
+- **Group by dependency (implemented in wgpu & Metal).** Glass reads
+  `t_backdrop`, not the render target, so a glass batch whose backdrop is still
+  valid draws inside the main pass. Both renderers call
+  `Scene::plan_liquid_glass_batches` to coalesce independent batches and
+  truncate backdrop mip generation to each group's `mip_count`.
+- **Backdrop atlas.** Still optional if non-overlapping groups proliferate;
+  each batch currently copies into the backdrop's top-left corner, sharing the
+  reused scratch texture when resized.
+- **Only the mip levels used (implemented in wgpu & Metal).** The CPU computes
+  each group's deepest sampled LOD (`frost_lod`, mirror reach, `unit`) and
+  rebuilds only `1..mip_count`.
+- **Container API (`GlassEffectContainer` / `<glassgroup>`, implemented).**
+  `Scene::push_liquid_glass_group` / `Window::with_liquid_glass_group` +
+  native `<glassgroup>` + `GlassEffectContainer` (React & Solid) assign a
+  shared `backdrop_group` ID so sibling and nested glass inside one container
+  share a single backdrop snapshot without splitting or refracting each other,
+  while deferred/portaled overlays (`<anchored deferred>`, dialogs, popovers,
+  menus, toasts) still capture fresh snapshots on top.
 
-Typical chrome should then cost about two copies per frame instead of one per
-glass.
+## Layer 3: blur first, refract second (implemented)
 
-## Layer 3: blur first, refract second
-
-Changes pixels. Needs screenshot comparison. zed.
-
-- Blur each group's snapshot once. Use a separable Gaussian or a dual-Kawase
-  pyramid, at 1/2 to 1/3 resolution when sigma is large (bilalgursen's
-  `FROST_PASS` uses area ≥ 150k px², sigma ≥ 5, texel ≤ 3).
-- The fragment shader samples the blurred texture once at the bent UV, three
-  times with dispersion. Remove the 32-tap loops and the per-tap SDF in
-  `sample_frosted_radial`. Dispersion then works in the radial frost path too.
-- Varying sigma across a lens (`frost_edge`) uses trilinear LOD between
-  pyramid levels.
+- Each group's snapshot runs a 2-pass separable 10-tap Gaussian downsample (5
+  bilinear horizontal taps to a half-width scratch texture, 5 bilinear vertical
+  taps into `mip[level]`) in both wgpu and Metal, with world-space alignment on
+  `(rect[0], rect[1])` so fractional ROI panning remains invariant.
+- `liquid_glass.wgsl` removes the 32-tap `sample_frosted` and
+  `sample_frosted_radial` loops (eliminating per-tap `glass_shape` and
+  `radial_bend` ALU) and reads the pre-blurred mip pyramid at `frost_lod(sigma,
+  unit)` in 1 tap (3 taps when chromatic dispersion is active).
+- `sample_bent` takes a single tap when `|split|` or bend displacement is
+  sub-threshold, and flat interiors skip redundant `glass_shape` gradient and
+  `inner_shading` evaluations.
 
 ## Layer 4: pay only at the rim
 

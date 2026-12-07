@@ -25,6 +25,9 @@ export type {
 export { GlassLayer } from "./glass-layer.js"
 export type { GlassDroplet, GlassLayerProps, GlassLayerVariant } from "./glass-layer.js"
 
+export { GlassEffectContainer } from "./glass-effect-container.js"
+export type { GlassEffectContainerProps } from "./glass-effect-container.js"
+
 export { GlassButton } from "./glass-button.js"
 export type {
   GlassButtonProps,

@@ -43,6 +43,7 @@ import {
   GlassDropdownMenuLabel,
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
+  GlassEffectContainer,
   GlassInput,
   GlassInputError,
   GlassLayer,
@@ -204,7 +205,7 @@ function App() {
           }}
         />
 
-        <div
+        <GlassEffectContainer
           style={{
             position: "relative",
             width: "100%",
@@ -720,7 +721,7 @@ function App() {
               </div>
             </GlassTabPanel>
           </GlassTabs>
-        </div>
+        </GlassEffectContainer>
 
         <GlassToaster />
         <GlassSweepHost />

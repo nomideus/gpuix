@@ -14,6 +14,7 @@ import type {
   DiffProps as NativeDiffProps,
   MarkdownProps as NativeMarkdownProps,
   AnchoredProps as NativeAnchoredProps,
+  GlassGroupProps as NativeGlassGroupProps,
   MutationRenderer,
   NativeRenderer,
   RootEventHandlers,
@@ -71,6 +72,12 @@ export interface MarkdownProps extends NativeMarkdownProps {
 }
 
 export interface AnchoredProps extends NativeAnchoredProps {
+  key?: Key | null
+  children?: ReactNode
+  ref?: Ref<PublicInstance>
+}
+
+export interface GlassGroupProps extends NativeGlassGroupProps {
   key?: Key | null
   children?: ReactNode
   ref?: Ref<PublicInstance>

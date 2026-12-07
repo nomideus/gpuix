@@ -1883,6 +1883,153 @@ impl CustomElementFactory for GlassFactory {
     }
 }
 
+struct LiquidGlassGroupElement {
+    child: gpui::AnyElement,
+}
+
+impl IntoElement for LiquidGlassGroupElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for LiquidGlassGroupElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Self::PrepaintState {
+        let _ = self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        window.with_liquid_glass_group(|window| {
+            self.child.paint(window, cx);
+        });
+    }
+}
+
+/// Container custom element (`<glassgroup>`) whose descendant `<glass>` primitives share a
+/// single backdrop snapshot without splitting on or refracting each other.
+pub struct GlassGroupElement {
+    id: u64,
+}
+
+impl GlassGroupElement {
+    pub fn new(id: u64) -> Self {
+        Self { id }
+    }
+}
+
+impl CustomElement for GlassGroupElement {
+    fn render(
+        &mut self,
+        ctx: CustomRenderContext,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<GpuixView>,
+    ) -> gpui::AnyElement {
+        let mut el = gpui::div().id(ElementId::Name(
+            format!("__gpuix_glassgroup_{}", self.id).into(),
+        ));
+        if let Some(style) = ctx.style {
+            el = apply_interactive_styles(el, style);
+            if crate::style::should_occlude(style) {
+                el = if style.pointer_events.as_deref() == Some("auto") {
+                    el.occlude()
+                } else {
+                    el.block_mouse_except_scroll()
+                };
+            }
+        }
+        if ctx.style.and_then(|s| s.position.as_deref()).is_none() {
+            el = el.relative();
+        }
+        el = crate::automation::track_host_bounds(el, ctx.id, None, ctx.paint_reporter.clone());
+        if let Some(handle) = ctx.focus_handle {
+            el = el.track_focus(handle);
+            el = apply_focus_visible(el, ctx.id, ctx.style, ctx.keyboard_focus.as_deref());
+        }
+        if let Some(tab_index) = ctx
+            .props
+            .get("tabIndex")
+            .and_then(|value| value.as_i64())
+            .and_then(|index| isize::try_from(index).ok())
+        {
+            el = el.tab_index(tab_index).tab_stop(tab_index >= 0);
+        }
+        el = crate::accessibility::apply_accessibility(el, ctx.props, None);
+        el = super::wire_standard_events(el, &ctx);
+        for child in ctx.children {
+            el = el.child(child);
+        }
+        LiquidGlassGroupElement {
+            child: el.into_any_element(),
+        }
+        .into_any_element()
+    }
+
+    fn set_prop(&mut self, _key: &str, _value: serde_json::Value) {}
+
+    fn supported_props(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn supported_events(&self) -> &'static [&'static str] {
+        &["click", "mouseEnter", "mouseLeave", "fileDrop", "layout"]
+    }
+
+    fn destroy(&mut self) {}
+}
+
+/// Factory creating `<glassgroup>` custom elements.
+pub struct GlassGroupFactory;
+
+impl CustomElementFactory for GlassGroupFactory {
+    fn element_type(&self) -> &str {
+        "glassgroup"
+    }
+
+    fn create(&self, id: u64) -> Box<dyn CustomElement> {
+        Box::new(GlassGroupElement::new(id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2510,5 +2657,19 @@ mod tests {
         assert_eq!(quads[0].border_widths, body.border_widths);
         assert_eq!(quads[0].border_color, body.border_color);
         assert_eq!(quads[1].corner_radii.top_left, gpui::px(6.0));
+    }
+
+    #[test]
+    fn glass_group_element_registers_in_default_registry() {
+        let mut registry = crate::custom_elements::CustomElementRegistry::with_defaults();
+        let entry = registry.get_or_create(901, "glassgroup");
+        assert!(
+            entry.is_some(),
+            "<glassgroup> factory must be registered in default CustomElementRegistry"
+        );
+        let entry = entry.unwrap();
+        assert_eq!(entry.element.supported_props(), &[] as &[&str]);
+        assert!(entry.element.supported_events().contains(&"layout"));
+        assert!(entry.element.supported_events().contains(&"click"));
     }
 }
