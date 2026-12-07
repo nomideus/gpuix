@@ -244,7 +244,7 @@ function App() {
                   GPUIX Liquid Glass · Solid
                 </text>
               </GlassLayer>
-              <GlassBadge speed={0.4}>LIVE</GlassBadge>
+              <GlassBadge>LIVE</GlassBadge>
             </div>
 
             <GlassLayer

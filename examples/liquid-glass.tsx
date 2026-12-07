@@ -247,7 +247,7 @@ export function App() {
                   GPUIX Liquid Glass
                 </text>
               </GlassLayer>
-              <GlassBadge speed={0.4}>LIVE</GlassBadge>
+              <GlassBadge>LIVE</GlassBadge>
             </div>
 
             <GlassLayer

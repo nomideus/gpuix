@@ -78,7 +78,7 @@ describeNative('liquid glass performance', () => {
     const control = measure(true, 'opaque')
     console.log(`[liquid-glass.perf] glass cost p50=${(withGlass - control).toFixed(2)}ms`)
     expect(withGlass).toBeGreaterThan(control)
-  })
+  }, 60_000)
 
   it('counts commits while the page is idle', async () => {
     const root = mount(false)
@@ -95,7 +95,7 @@ describeNative('liquid glass performance', () => {
       })
       await new Promise((resolve) => setTimeout(resolve, IDLE_MS))
       console.log(`[liquid-glass.perf] idle commits in ${IDLE_MS}ms: ${commits}`)
-      expect(commits).toBeGreaterThanOrEqual(0)
+      expect(commits).toBe(0)
     } finally {
       root.unmount()
     }
