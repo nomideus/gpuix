@@ -5,33 +5,104 @@ import { createRoot, flushSync, handleGpuixEvent } from "../index.js"
 import type { NativeRenderer } from "../types/host.js"
 import { createTestRoot, hasNativeTestRenderer } from "../testing.js"
 import {
+  Checkbox,
   GLASS_SURFACES,
+  GlassAccordion,
+  GlassAccordionClose,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionList,
+  GlassAccordionNext,
+  GlassAccordionPrevious,
+  GlassAccordionTrigger,
+  GlassActionButton,
+  GlassBadge,
   GlassButton,
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+  GlassButtonGroupText,
   GlassCard,
   GlassCardContent,
   GlassCardDescription,
   GlassCardFooter,
   GlassCardHeader,
   GlassCardTitle,
+  GlassCheckbox,
   GlassDialog,
   GlassDialogBackdrop,
   GlassDialogClose,
+  GlassDialogContent,
   GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogIcon,
   GlassDialogPopup,
   GlassDialogPortal,
   GlassDialogTitle,
   GlassDialogTrigger,
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuLabel,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+  GlassInput,
+  GlassInputError,
   GlassLayer,
   GlassLens,
+  GlassMenu,
+  GlassMenuCheckboxItem,
+  GlassMenuContent,
+  GlassMenuItem,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuShortcut,
+  GlassMenuSub,
+  GlassMenuSubContent,
+  GlassMenuSubTrigger,
+  GlassMenuTrigger,
+  GlassPopover,
+  GlassPopoverClose,
+  GlassPopoverContent,
+  GlassPopoverDescription,
+  GlassPopoverTitle,
+  GlassPopoverTrigger,
+  GlassPopupAnchor,
+  GlassPopupSurface,
+  GlassPopupText,
   GlassProvider,
   GlassRangeSlider,
+  GlassSearch,
+  GlassSelect,
+  GlassSelectContent,
+  GlassSelectItem,
+  GlassSelectTrigger,
+  GlassSelectValue,
+  GlassSlideToConfirm,
+  GlassSweepHost,
   GlassSwitch,
   GlassTab,
   GlassTabList,
   GlassTabPanel,
   GlassTabs,
+  GlassToast,
+  GlassToastAction,
+  GlassToastClose,
+  GlassToastDescription,
+  GlassToastTitle,
+  GlassToaster,
   RangeSlider,
+  SWEEP,
   Switch,
+  cancelGlassSweep,
+  createAccordionController,
+  createDialogController,
+  createToaster,
+  glassTempo,
+  setGlassTempo,
+  sweepPage,
+  toast,
+  useGlassPopup,
 } from "../components/glass/index.js"
 
 interface MockElement {
@@ -788,6 +859,726 @@ describe("Liquid Glass (@gpuix/react)", () => {
       expect(h.getAllText()).toEqual(["Open Modal"])
     } finally {
       h.unmount()
+    }
+  })
+})
+
+describe("Liquid Glass extended component suite", () => {
+  const flushAsync = async (ms = 0) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  it("supports Checkbox / GlassCheckbox toggle, keyboard activation, indeterminate, and disabled", () => {
+    const h = createMockGlassHarness()
+    const seen: boolean[] = []
+    try {
+      h.render(
+        <div>
+          <Checkbox label="Enable refraction" onCheckedChange={(v) => seen.push(v)} />
+          <GlassCheckbox
+            aria-label="Mixed setting"
+            defaultChecked={false}
+            indeterminate
+            disabled
+            onChange={(v) => seen.push(v)}
+          />
+        </div>
+      )
+      const boxes = h.findByRole("checkbox")
+      expect(boxes).toHaveLength(2)
+      expect(boxes[0]!.props["aria-checked"]).toBe(true)
+      expect(boxes[1]!.props["aria-checked"]).toBe("mixed")
+      expect(boxes[1]!.props["aria-disabled"]).toBe(true)
+
+      h.emit(boxes[0]!.id, "click")
+      expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(false)
+      h.emit(boxes[0]!.id, "keyDown", { key: "space" })
+      expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(true)
+
+      // Disabled checkbox ignores clicks.
+      h.emit(boxes[1]!.id, "click")
+      expect(seen).toEqual([false, true])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("shares a single <glass> body in GlassButtonGroup and skips disabled items via arrow keys", () => {
+    const h = createMockGlassHarness()
+    let focusedId: number | null = null
+    const origFocus = h.renderer.focusElement!
+    h.renderer.focusElement = (id: number) => {
+      focusedId = id
+      origFocus(id)
+    }
+    try {
+      h.render(
+        <GlassButtonGroup orientation="horizontal">
+          <GlassButtonGroupItem reveal="Copy">One</GlassButtonGroupItem>
+          <GlassButtonGroupSeparator />
+          <GlassButtonGroupItem disabled>Locked</GlassButtonGroupItem>
+          <GlassButtonGroupText>Tools</GlassButtonGroupText>
+          <GlassButtonGroupItem>Two</GlassButtonGroupItem>
+        </GlassButtonGroup>
+      )
+      expect(h.findByType("glass")).toHaveLength(1)
+      expect(h.findByRole("group")).toHaveLength(1)
+      const items = h.findByRole("button")
+      expect(items).toHaveLength(3)
+
+      // Hover reveals hint text on item 0.
+      h.emit(items[0]!.id, "mouseEnter")
+      expect(h.getAllText()).toContain("Copy")
+
+      // ArrowRight skips disabled middle button to land on "Two".
+      h.emit(items[0]!.id, "keyDown", { key: "ArrowRight" })
+      expect(focusedId).toBe(items[2]!.id)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassInput value changes, clear button, and GlassInputError alert visibility", () => {
+    const h = createMockGlassHarness()
+    function DemoInput() {
+      const [val, setVal] = useState("")
+      return (
+        <div>
+          <GlassInput
+            aria-label="Weave name"
+            value={val}
+            onValueChange={setVal}
+            clearLabel="Clear weave"
+          />
+          <GlassInputError match={val === "bad"} hideAfter={0}>
+            Invalid pattern
+          </GlassInputError>
+        </div>
+      )
+    }
+    try {
+      h.render(<DemoInput />)
+      const input = h.findByType("input")[0]!
+      expect(h.findByRole("alert")).toHaveLength(0)
+
+      h.emit(input.id, "change", { value: "bad" })
+      expect(h.findByRole("alert")).toHaveLength(1)
+      expect(h.getAllText()).toContain("Invalid pattern")
+
+      const clearBtn = h.findByRole("button").find((el) => el.props["aria-label"] === "Clear weave")
+      expect(clearBtn).toBeDefined()
+      h.emit(clearBtn!.id, "click")
+      expect(h.findByType("input")[0]!.props.value).toBe("")
+      expect(h.findByRole("alert")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders GlassBadge label and respects GlassProvider reducedMotion", () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(
+        <GlassProvider reducedMotion>
+          <GlassBadge dotColor="#22c55e">LIVE</GlassBadge>
+        </GlassProvider>
+      )
+      expect(h.findByType("glass")).toHaveLength(1)
+      expect(h.getAllText()).toContain("LIVE")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("opens GlassPopupSurface cleanly with transparent anchored layer and radial glass in GlassPopover", () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(
+        <GlassPopover>
+          <GlassPopoverTrigger>Open Info</GlassPopoverTrigger>
+          <GlassPopoverContent>
+            <GlassPopoverTitle>Lens Optics</GlassPopoverTitle>
+            <GlassPopoverDescription>Bezel refraction active</GlassPopoverDescription>
+            <GlassPopoverClose>Close Popover</GlassPopoverClose>
+          </GlassPopoverContent>
+        </GlassPopover>
+      )
+      expect(h.findByType("anchored")).toHaveLength(0)
+      const trigger = h.findByRole("button")[0]!
+      h.emit(trigger.id, "mouseDown", { button: 0 })
+      h.emit(trigger.id, "click")
+
+      const anchored = h.findByType("anchored")
+      expect(anchored).toHaveLength(1)
+      expect(anchored[0]!.style.backgroundColor).toBe("transparent")
+      expect(
+        h.findByType("glass").some((el) => el.props.bendMode === "radial")
+      ).toBe(true)
+      expect(h.getAllText()).toContain("Lens Optics")
+
+      const closeBtn = h
+        .findByRole("button")
+        .find((el) => el.id !== trigger.id)!
+      h.emit(closeBtn.id, "click")
+      expect(h.findByType("anchored")).toHaveLength(0)
+
+      // Re-open with low-level useGlassPopup + GlassPopupAnchor + GlassPopupText too.
+    } finally {
+      h.unmount()
+    }
+
+    function LowLevelPopup() {
+      const popup = useGlassPopup({ defaultOpen: true, opening: "grow" })
+      return (
+        <GlassPopupAnchor popup={popup}>
+          <GlassPopupSurface popup={popup}>
+            <GlassPopupText>Custom Anchor</GlassPopupText>
+          </GlassPopupSurface>
+        </GlassPopupAnchor>
+      )
+    }
+    const h2 = createMockGlassHarness()
+    try {
+      h2.render(<LowLevelPopup />)
+      expect(h2.findByType("anchored")).toHaveLength(1)
+      expect(h2.getAllText()).toContain("Custom Anchor")
+    } finally {
+      h2.unmount()
+    }
+  })
+
+  it("supports GlassSelect shorthand options and composable selection on transparent anchored surface", () => {
+    const h = createMockGlassHarness()
+    const picked: string[] = []
+    try {
+      h.render(
+        <GlassSelect
+          label="Finish"
+          options={[
+            { value: "matte", label: "Matte" },
+            { value: "gloss", label: "Gloss" },
+          ]}
+          onValueChange={(v) => picked.push(v)}
+        />
+      )
+      const trigger = h.findByType("glass")[0]!
+      // SelectTrigger handles click or mouseDown on its outer interactive element.
+      const pressTarget =
+        h.findAll((el) => el.events.has("mouseDown") || el.events.has("click"))[0] ?? trigger
+      if (pressTarget.events.has("mouseDown")) {
+        h.emit(pressTarget.id, "mouseDown", { button: 0 })
+      }
+      if (pressTarget.events.has("click")) {
+        h.emit(pressTarget.id, "click")
+      }
+
+      const anchored = h.findByType("anchored")
+      expect(anchored).toHaveLength(1)
+      expect(anchored[0]!.style.backgroundColor).not.toBe("#1A1A1A")
+      const innerSurface = anchored[0]!.children
+        .map((cid) => h.getElement(cid))
+        .find((el) => el !== undefined)
+      expect(innerSurface?.style.backgroundColor).toBe("transparent")
+
+      expect(h.getAllText()).toContain("Matte")
+      expect(h.getAllText()).toContain("Gloss")
+      const hasText = (elId: number, needle: string): boolean => {
+        const node = h.getElement(elId)
+        if (!node) return false
+        if (node.text === needle) return true
+        return node.children.some((cid) => hasText(cid, needle))
+      }
+      const second = h.findAll(
+        (el) => el.events.has("click") && hasText(el.id, "Gloss")
+      )[0]!
+      h.emit(second.id, "click")
+      expect(picked).toEqual(["gloss"])
+    } finally {
+      h.unmount()
+    }
+
+    // Composable usage compiles and renders trigger + items cleanly.
+    const h2 = createMockGlassHarness()
+    try {
+      h2.render(
+        <GlassSelect defaultValue="twill">
+          <GlassSelectTrigger>
+            <GlassSelectValue placeholder="Choose" />
+          </GlassSelectTrigger>
+          <GlassSelectContent>
+            <GlassSelectItem value="twill">Twill</GlassSelectItem>
+          </GlassSelectContent>
+        </GlassSelect>
+      )
+      expect(h2.findByType("glass").length).toBeGreaterThanOrEqual(1)
+    } finally {
+      h2.unmount()
+    }
+  })
+
+  it("attaches GlassDropdownMenu via asChild to GlassButtonGroupItem without nested <glass>", () => {
+    const h = createMockGlassHarness()
+    const selected: string[] = []
+    try {
+      h.render(
+        <GlassButtonGroup>
+          <GlassButtonGroupItem onClick={() => selected.push("export")}>
+            Export
+          </GlassButtonGroupItem>
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger asChild>
+              <GlassButtonGroupItem>More</GlassButtonGroupItem>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent>
+              <GlassDropdownMenuLabel>Actions</GlassDropdownMenuLabel>
+              <GlassDropdownMenuItem onSelect={() => selected.push("duplicate")}>
+                Duplicate
+              </GlassDropdownMenuItem>
+              <GlassDropdownMenuSeparator />
+              <GlassDropdownMenuItem destructive onSelect={() => selected.push("delete")}>
+                Delete
+              </GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        </GlassButtonGroup>
+      )
+      // Trigger inside group does not introduce a nested <glass>.
+      expect(h.findByType("glass")).toHaveLength(1)
+      const moreBtn = h.findByRole("button")[1]!
+      h.emit(moreBtn.id, "mouseDown", { button: 0 })
+      h.emit(moreBtn.id, "click")
+
+      expect(h.findByRole("menu")).toHaveLength(1)
+      const menuItems = h.findByRole("menuitem")
+      expect(menuItems).toHaveLength(2)
+      h.emit(menuItems[0]!.id, "click")
+      expect(selected).toEqual(["duplicate"])
+      expect(h.findByRole("menu")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("supports GlassMenu CheckboxItem, RadioGroup/RadioItem, Shortcut, and Submenu", () => {
+    const h = createMockGlassHarness()
+    const radios: string[] = []
+    let checked = false
+    try {
+      h.render(
+        <GlassMenu defaultOpen>
+          <GlassMenuTrigger>Menu</GlassMenuTrigger>
+          <GlassMenuContent>
+            <GlassMenuCheckboxItem
+              checked={checked}
+              closeOnSelect={false}
+              onCheckedChange={(v) => {
+                checked = v
+              }}
+            >
+              Show Grid
+            </GlassMenuCheckboxItem>
+            <GlassMenuRadioGroup defaultValue="auto" onValueChange={(v) => radios.push(v)}>
+              <GlassMenuRadioItem value="auto" closeOnSelect={false}>
+                Auto
+              </GlassMenuRadioItem>
+              <GlassMenuRadioItem value="manual" closeOnSelect={false}>
+                Manual
+              </GlassMenuRadioItem>
+            </GlassMenuRadioGroup>
+            <GlassMenuItem>
+              Save
+              <GlassMenuShortcut>⌘S</GlassMenuShortcut>
+            </GlassMenuItem>
+            <GlassMenuSub>
+              <GlassMenuSubTrigger>Transform</GlassMenuSubTrigger>
+              <GlassMenuSubContent>
+                <GlassMenuItem>Rotate 90°</GlassMenuItem>
+              </GlassMenuSubContent>
+            </GlassMenuSub>
+          </GlassMenuContent>
+        </GlassMenu>
+      )
+      expect(h.getAllText()).toContain("⌘S")
+      const cb = h.findByRole("menuitemcheckbox")[0]!
+      expect(cb.props["aria-checked"]).toBe(false)
+      h.emit(cb.id, "click")
+      expect(checked).toBe(true)
+
+      const radioItems = h.findByRole("menuitemradio")
+      h.emit(radioItems[1]!.id, "click")
+      expect(radios).toEqual(["manual"])
+
+      const subTrigger = h
+        .findByRole("menuitem")
+        .find((el) => el.props["aria-expanded"] !== undefined)!
+      h.emit(subTrigger.id, "mouseEnter")
+      expect(h.getAllText()).toContain("Rotate 90°")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("drives GlassActionButton Promise lifecycle, droplets merging, error state, and resetKey", async () => {
+    const h = createMockGlassHarness()
+    let failNext = false
+    function ActionDemo({ resetKey }: { resetKey: number }) {
+      return (
+        <GlassActionButton
+          resetKey={resetKey}
+          pendingLabel="Saving..."
+          successLabel="Saved"
+          errorLabel="Failed"
+          onAction={async () => {
+            await flushAsync(5)
+            if (failNext) throw new Error("boom")
+          }}
+        >
+          Commit
+        </GlassActionButton>
+      )
+    }
+    try {
+      h.render(<ActionDemo resetKey={1} />)
+      let glassEl = h.findByType("glass")[0]!
+      expect(Array.isArray(glassEl.props.droplets)).toBe(true)
+      expect((glassEl.props.droplets as unknown[]).length).toBe(1)
+
+      h.emit(glassEl.id, "layout", { x: 0, y: 0, width: 180, height: 40 })
+      h.emit(glassEl.id, "click")
+      glassEl = h.findByType("glass")[0]!
+      // Pending merges droplet into pill (droplets prop omitted).
+      expect(glassEl.props.droplets).toBeUndefined()
+      expect(h.getAllText()).toContain("Saving...")
+
+      await flushAsync(20)
+      expect(h.getAllText()).toContain("Saved")
+
+      // Changing resetKey resets back to idle with droplet visible again.
+      h.render(<ActionDemo resetKey={2} />)
+      glassEl = h.findByType("glass")[0]!
+      expect(h.getAllText()).toContain("Commit")
+      expect(Array.isArray(glassEl.props.droplets)).toBe(true)
+
+      // Error state shows errorLabel.
+      failNext = true
+      h.emit(glassEl.id, "click")
+      await flushAsync(20)
+      expect(h.getAllText()).toContain("Failed")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassSearch static filtering, async AbortController cancellation, and layer pills", async () => {
+    const h = createMockGlassHarness()
+    const signals: AbortSignal[] = []
+    const picked: string[] = []
+    try {
+      h.render(
+        <GlassSearch
+          layersAfter={0}
+          layers={[
+            {
+              value: "fibers",
+              label: "Fibers",
+              items: [{ value: "cotton", label: "Cotton" }],
+            },
+            {
+              value: "remote",
+              label: "Remote",
+              search: async (q, signal) => {
+                signals.push(signal)
+                return q ? [{ value: `r:${q}`, label: `Async ${q}` }] : []
+              },
+            },
+          ]}
+          onAction={(item) => {
+            picked.push(item.value)
+          }}
+        />
+      )
+      const input = h.findByType("input")[0]!
+      h.emit(input.id, "focus")
+      await flushAsync(0)
+      // layersAfter={0} shows budding layer pills when focused with empty query.
+      expect(h.getAllText()).toContain("Fibers")
+      expect(h.getAllText()).toContain("Remote")
+
+      h.emit(input.id, "change", { value: "cot" })
+      await flushAsync(10)
+      expect(signals).toHaveLength(1)
+      expect(signals[0]!.aborted).toBe(false)
+
+      // Second query aborts the previous request's AbortController.
+      h.emit(input.id, "change", { value: "cotton" })
+      await flushAsync(10)
+      expect(signals[0]!.aborted).toBe(true)
+      expect(h.getAllText()).toContain("Cotton")
+
+      const options = h.findByRole("option")
+      expect(options.length).toBeGreaterThanOrEqual(1)
+      h.emit(options[0]!.id, "click")
+      expect(picked).toEqual(["cotton"])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassSlideToConfirm drag confirm, rejected promise reset, and keyboard confirm", async () => {
+    const h = createMockGlassHarness()
+    let shouldReject = false
+    let confirms = 0
+    try {
+      h.render(
+        <GlassSlideToConfirm
+          errorLabel="Try again"
+          onConfirm={async () => {
+            if (shouldReject) throw new Error("nope")
+            confirms++
+          }}
+        >
+          Slide to ship
+        </GlassSlideToConfirm>
+      )
+      const slider = h.findByRole("slider")[0]!
+      // Rejected drag bounces progress back to 0 and surfaces errorLabel.
+      shouldReject = true
+      h.emit(slider.id, "mouseDown", { button: 0, x: 10 })
+      h.emit(slider.id, "mouseMove", { x: 260 })
+      await flushAsync(10)
+      expect(h.getAllText()).toContain("Try again")
+      expect(h.findByRole("slider")[0]!.props["aria-valuenow"]).toBe(0)
+
+      // Keyboard Enter confirms cleanly.
+      shouldReject = false
+      h.emit(slider.id, "keyDown", { key: "enter" })
+      await flushAsync(10)
+      expect(confirms).toBe(1)
+      expect(h.getAllText()).toContain("Confirmed")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("supports GlassAccordion pills & tiles variants, controller, and navigation helpers", () => {
+    const h = createMockGlassHarness()
+    const ctrl = createAccordionController(["a"])
+    try {
+      h.render(
+        <GlassAccordion variant="tiles" controller={ctrl} multiple>
+          <GlassAccordionList>
+            <GlassAccordionItem value="a">
+              <GlassAccordionTrigger>First</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Alpha Body
+                <GlassAccordionNext />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+            <GlassAccordionItem value="b">
+              <GlassAccordionTrigger>Second</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Beta Body
+                <GlassAccordionPrevious />
+                <GlassAccordionClose />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+          </GlassAccordionList>
+        </GlassAccordion>
+      )
+      expect(h.getAllText()).toContain("Alpha Body")
+      expect(h.getAllText()).not.toContain("Beta Body")
+
+      ctrl.open("b", { multiple: true })
+      h.render(
+        <GlassAccordion variant="tiles" controller={ctrl} multiple>
+          <GlassAccordionList>
+            <GlassAccordionItem value="a">
+              <GlassAccordionTrigger>First</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Alpha Body
+                <GlassAccordionNext />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+            <GlassAccordionItem value="b">
+              <GlassAccordionTrigger>Second</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Beta Body
+                <GlassAccordionPrevious />
+                <GlassAccordionClose />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+          </GlassAccordionList>
+        </GlassAccordion>
+      )
+      expect(h.getAllText()).toContain("Beta Body")
+
+      const closeBtn = h
+        .findByRole("button")
+        .find((el) => el.props["aria-label"] === "Close")!
+      h.emit(closeBtn.id, "click")
+      expect(ctrl.getValue()).not.toContain("b")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders GlassToaster over transparent window anchor, supports custom Toast children and toast.promise", async () => {
+    const h = createMockGlassHarness()
+    const customToaster = createToaster({ maxVisible: 3, duration: 5000 })
+    try {
+      h.render(
+        <div>
+          <GlassToaster toaster={toast} />
+          <GlassToaster toaster={customToaster}>
+            {(record) => (
+              <GlassToast>
+                <GlassToastTitle>{record.title}</GlassToastTitle>
+                <GlassToastDescription>{record.description}</GlassToastDescription>
+                <GlassToastAction />
+                <GlassToastClose />
+              </GlassToast>
+            )}
+          </GlassToaster>
+        </div>
+      )
+      await flushAsync(0)
+      customToaster.info("Custom Notice", {
+        description: "Body copy",
+        action: { label: "Inspect", onAction: () => {} },
+      })
+      await toast.promise(Promise.resolve("v1"), {
+        loading: "Working",
+        success: (v) => `Done ${v}`,
+        error: "Err",
+      })
+      await flushAsync(10)
+
+      const anchored = h.findByType("anchored")
+      expect(anchored.length).toBeGreaterThanOrEqual(2)
+      for (const a of anchored) {
+        expect(a.style.backgroundColor).toBe("transparent")
+      }
+      expect(h.getAllText()).toContain("Custom Notice")
+      expect(h.getAllText()).toContain("Done v1")
+
+      const inspectBtn = h
+        .findByRole("button")
+        .find((el) => el.children.some((cid) => h.getElement(cid)?.text === "Inspect"))
+      if (inspectBtn) {
+        h.emit(inspectBtn.id, "click")
+        await flushAsync(5)
+      }
+    } finally {
+      toast.clear()
+      customToaster.clear()
+      h.unmount()
+    }
+  })
+
+  it("suppresses GlassSweepHost and cancels sweep under reducedMotion", async () => {
+    const h = createMockGlassHarness()
+    try {
+      h.render(<GlassSweepHost />)
+      expect(h.findByType("glass")).toHaveLength(0)
+
+      const started = sweepPage({
+        work: flushAsync(50),
+        tune: { ...SWEEP, gather: 5, duration: 120 },
+      })
+      expect(started).toBe(true)
+      await flushAsync(20)
+      expect(h.findByType("glass").length).toBeGreaterThanOrEqual(1)
+
+      h.render(
+        <GlassProvider reducedMotion>
+          <GlassSweepHost />
+        </GlassProvider>
+      )
+      await flushAsync(10)
+      expect(h.findByType("glass")).toHaveLength(0)
+    } finally {
+      cancelGlassSweep()
+      setGlassTempo("default")
+      expect(glassTempo()).toBe("default")
+      h.unmount()
+    }
+  })
+
+  it("supports GlassButton xl/icon/pull={false} and GlassDialog alert/controller/Footer/async Close once", async () => {
+    const h = createMockGlassHarness()
+    const events: Array<{ open: boolean; returnValue?: string }> = []
+    const hasText = (elId: number, needle: string): boolean => {
+      const node = h.getElement(elId)
+      if (!node) return false
+      if (node.text === needle) return true
+      return node.children.some((cid) => hasText(cid, needle))
+    }
+    try {
+      h.render(
+        <div>
+          <GlassButton size="xl" icon="★" iconPosition="start" pull={false}>
+            Hero
+          </GlassButton>
+          <GlassDialog
+            alert
+            defaultOpen
+            onOpenChange={(open, details) =>
+              events.push({ open, returnValue: details?.returnValue })
+            }
+          >
+            <GlassDialogContent>
+              <GlassDialogIcon>⚠</GlassDialogIcon>
+              <GlassDialogTitle>Delete Item</GlassDialogTitle>
+              <GlassDialogDescription>Permanent action</GlassDialogDescription>
+              <GlassDialogFooter>
+                <GlassDialogClose value="cancel">Cancel</GlassDialogClose>
+                <GlassDialogClose value="draft">Save Draft</GlassDialogClose>
+                <GlassDialogClose
+                  variant="destructive"
+                  value="deleted"
+                  action={() => flushAsync(5)}
+                >
+                  Confirm Delete
+                </GlassDialogClose>
+              </GlassDialogFooter>
+            </GlassDialogContent>
+          </GlassDialog>
+        </div>
+      )
+
+      const heroBtn = h.findByType("glass").find((el) => el.props.role === "button")!
+      expect(heroBtn.props.pull).toBe(0)
+      expect(h.findByRole("alertdialog")).toHaveLength(1)
+
+      const deleteBtn = h
+        .findByRole("button")
+        .find((el) => hasText(el.id, "Confirm Delete"))!
+      h.emit(deleteBtn.id, "click")
+      await flushAsync(25)
+
+      expect(events).toEqual([{ open: false, returnValue: "deleted" }])
+      expect(h.findByRole("alertdialog")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+
+    // Controller sync closes programmatically too.
+    const hCtrl = createMockGlassHarness()
+    const ctrl = createDialogController()
+    try {
+      ctrl.open()
+      hCtrl.render(
+        <GlassDialog controller={ctrl}>
+          <GlassDialogPortal>
+            <GlassDialogPopup>
+              <GlassDialogTitle>Controlled Modal</GlassDialogTitle>
+            </GlassDialogPopup>
+          </GlassDialogPortal>
+        </GlassDialog>
+      )
+      expect(hCtrl.getAllText()).toContain("Controlled Modal")
+    } finally {
+      hCtrl.unmount()
     }
   })
 })

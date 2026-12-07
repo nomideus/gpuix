@@ -351,6 +351,7 @@ const SUPPORTED_PROPS: &[&str] = &[
     "pull",
     "cohesion",
     "cohesionGroup",
+    "droplets",
     "pressed",
     "hovered",
     "disabled",
@@ -412,6 +413,17 @@ impl GlassBendMode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlassDropletConfig {
+    pub x: f32,
+    pub y: f32,
+    pub hx: f32,
+    pub hy: f32,
+    pub corner_radius: f32,
+    pub softness: f32,
+    pub bevel: Option<f32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct GlassConfig {
     pub material: GlassMaterial,
@@ -461,6 +473,7 @@ pub struct GlassConfig {
     pub pull: f32,
     pub cohesion: f32,
     pub cohesion_group: Option<String>,
+    pub droplets: Vec<GlassDropletConfig>,
     pub pressed: Option<bool>,
     pub hovered: Option<bool>,
     pub disabled: bool,
@@ -519,6 +532,7 @@ impl Default for GlassConfig {
             pull: 6.0,
             cohesion: 0.0,
             cohesion_group: None,
+            droplets: Vec::new(),
             pressed: None,
             hovered: None,
             disabled: false,
@@ -614,6 +628,57 @@ impl GlassConfig {
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(ToString::to_string)
+            }
+            "droplets" => {
+                self.droplets = value
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| {
+                                let x = item.get("x").and_then(opt_f32)?;
+                                let y = item.get("y").and_then(opt_f32)?;
+                                let radius = item.get("radius").and_then(opt_f32);
+                                let hx = item
+                                    .get("width")
+                                    .and_then(opt_f32)
+                                    .map(|w| w * 0.5)
+                                    .or(radius)
+                                    .unwrap_or(16.0)
+                                    .max(0.5);
+                                let hy = item
+                                    .get("height")
+                                    .and_then(opt_f32)
+                                    .map(|h| h * 0.5)
+                                    .or(radius)
+                                    .unwrap_or(hx)
+                                    .max(0.5);
+                                let corner_radius = item
+                                    .get("cornerRadius")
+                                    .and_then(opt_f32)
+                                    .or(radius)
+                                    .unwrap_or_else(|| hx.min(hy))
+                                    .clamp(0.0, hx.min(hy));
+                                let softness = item
+                                    .get("softness")
+                                    .and_then(opt_f32)
+                                    .unwrap_or(14.0)
+                                    .max(0.0);
+                                let bevel = item.get("bevel").and_then(opt_f32);
+                                Some(GlassDropletConfig {
+                                    x,
+                                    y,
+                                    hx,
+                                    hy,
+                                    corner_radius,
+                                    softness,
+                                    bevel,
+                                })
+                            })
+                            .take(4)
+                            .collect()
+                    })
+                    .unwrap_or_default();
             }
             "pressed" => self.pressed = value.as_bool(),
             "hovered" => self.hovered = value.as_bool(),
@@ -894,7 +959,7 @@ fn build_liquid_glass_primitive(
         };
     }
 
-    let (near_count, near_box, near_shape, max_bridge_px) =
+    let (mut near_count, mut near_box, mut near_shape, mut max_bridge_px) =
         if let Some(group) = config.effective_cohesion_group() {
             let res = select_cohesion_neighbors(
                 id,
@@ -917,6 +982,56 @@ fn build_liquid_glass_primitive(
         } else {
             (0, [[0.0; 4]; 4], [[0.0; 4]; 4], 0.0)
         };
+
+    let mut extra_min_x_css = 0.0f32;
+    let mut extra_min_y_css = 0.0f32;
+    let mut extra_max_x_css = 0.0f32;
+    let mut extra_max_y_css = 0.0f32;
+    let half_body_w_css = body_w_css * 0.5;
+    let half_body_h_css = body_h_css * 0.5;
+
+    for droplet in config.droplets.iter() {
+        let slot = near_count as usize;
+        if slot >= 4 {
+            break;
+        }
+        let max_drop_field = (droplet.hx.min(droplet.hy) - 0.5).max(0.0);
+        let field_r_css = droplet
+            .corner_radius
+            .max(min_field_css)
+            .min(max_drop_field);
+        near_box[slot] = [
+            droplet.x / unit_css,
+            droplet.y / unit_css,
+            droplet.hx / unit_css,
+            droplet.hy / unit_css,
+        ];
+        near_shape[slot] = [
+            droplet.corner_radius / unit_css,
+            field_r_css / unit_css,
+            droplet.softness / unit_css,
+            droplet.bevel.unwrap_or(bevel).max(2.0),
+        ];
+        near_count += 1;
+        max_bridge_px = max_bridge_px.max(droplet.softness);
+
+        let left_reach = (droplet.x - droplet.hx - droplet.softness) + half_body_w_css;
+        let right_reach = (droplet.x + droplet.hx + droplet.softness) - half_body_w_css;
+        let top_reach = (droplet.y - droplet.hy - droplet.softness) + half_body_h_css;
+        let bottom_reach = (droplet.y + droplet.hy + droplet.softness) - half_body_h_css;
+        if left_reach < 0.0 {
+            extra_min_x_css = extra_min_x_css.max(-left_reach);
+        }
+        if right_reach > 0.0 {
+            extra_max_x_css = extra_max_x_css.max(right_reach);
+        }
+        if top_reach < 0.0 {
+            extra_min_y_css = extra_min_y_css.max(-top_reach);
+        }
+        if bottom_reach > 0.0 {
+            extra_max_y_css = extra_max_y_css.max(bottom_reach);
+        }
+    }
 
     let is_clear = config.material == GlassMaterial::Clear;
     let strength = config.strength.clamp(0.0, 2.0);
@@ -1040,14 +1155,21 @@ fn build_liquid_glass_primitive(
         + 16.0 * scale)
         .max(cohesion_pad);
 
+    let extra_left = extra_min_x_css * scale;
+    let extra_right = extra_max_x_css * scale;
+    let extra_top = extra_min_y_css * scale;
+    let extra_bottom = extra_max_y_css * scale;
+
     let paint_bounds = Bounds {
         origin: gpui::point(
-            ScaledPixels(body_bounds.origin.x.0 - pad_x),
-            ScaledPixels(body_bounds.origin.y.0 - pad_top),
+            ScaledPixels(body_bounds.origin.x.0 - pad_x - extra_left),
+            ScaledPixels(body_bounds.origin.y.0 - pad_top - extra_top),
         ),
         size: gpui::size(
-            ScaledPixels(body_bounds.size.width.0 + pad_x * 2.0),
-            ScaledPixels(body_bounds.size.height.0 + pad_top + pad_bottom),
+            ScaledPixels(body_bounds.size.width.0 + pad_x * 2.0 + extra_left + extra_right),
+            ScaledPixels(
+                body_bounds.size.height.0 + pad_top + pad_bottom + extra_top + extra_bottom,
+            ),
         ),
     };
 
@@ -2221,5 +2343,55 @@ mod tests {
         assert_ne!(clear.flags & gpui::LiquidGlass::FLAG_TEXTURED, 0);
         assert_eq!(clear.flags & gpui::LiquidGlass::FLAG_TINTED, 0);
         assert_eq!(clear.refraction_b[3], 0.0);
+    }
+
+    #[test]
+    fn droplets_pack_into_near_slots_and_expand_paint_bounds() {
+        let raw = HashMap::from([(
+            "droplets".to_string(),
+            serde_json::json!([
+                { "x": 80.0, "y": 0.0, "radius": 18.0, "softness": 14.0 },
+                { "x": 110.0, "y": -10.0, "width": 24.0, "height": 24.0 },
+                { "x": 130.0, "y": 5.0, "radius": 10.0 },
+                { "x": 150.0, "y": 0.0, "radius": 8.0 },
+                { "x": 170.0, "y": 0.0, "radius": 8.0 }
+            ]),
+        )]);
+        let config = GlassConfig::from_raw_props(&raw);
+        assert_eq!(config.droplets.len(), 4);
+
+        let registry: SharedGlassRegistry = Default::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(20.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+        };
+        let without_droplets = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &GlassConfig::default(),
+            &GlassAnimState::default(),
+            &registry,
+        );
+        let with_droplets = build_liquid_glass_primitive(
+            2,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &config,
+            &GlassAnimState::default(),
+            &registry,
+        );
+        assert_eq!(with_droplets.near_count, 4);
+        assert!(with_droplets.near_box[0][0] > 0.0);
+        assert!(
+            with_droplets.bounds.size.width.0 > without_droplets.bounds.size.width.0,
+            "droplets past body edge must expand paint_bounds width"
+        );
     }
 }

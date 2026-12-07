@@ -2,10 +2,10 @@ import { createElement, forwardRef } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { resolveGlassLayerProps } from "@gpuix/native/glass"
 import type { GlassLayerVariant } from "@gpuix/native/glass"
-import type { GlassProps, PublicInstance } from "../../types/host.js"
+import type { GlassDroplet, GlassProps, PublicInstance } from "../../types/host.js"
 import { useGlassTheme } from "./tokens.js"
 
-export type { GlassLayerVariant }
+export type { GlassDroplet, GlassLayerVariant }
 
 export interface GlassLayerProps extends GlassProps {
   variant?: GlassLayerVariant

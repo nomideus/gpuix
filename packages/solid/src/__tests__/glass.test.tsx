@@ -1,28 +1,99 @@
 import { createSignal } from "solid-js"
 import { describe, expect, it } from "bun:test"
 import {
+  Checkbox,
+  GlassAccordion,
+  GlassAccordionClose,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionList,
+  GlassAccordionNext,
+  GlassAccordionPrevious,
+  GlassAccordionTrigger,
+  GlassActionButton,
+  GlassBadge,
   GlassButton,
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassButtonGroupSeparator,
+  GlassButtonGroupText,
   GlassCard,
+  GlassCheckbox,
   GlassDialog,
   GlassDialogBackdrop,
   GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogFooter,
+  GlassDialogIcon,
   GlassDialogPopup,
   GlassDialogPortal,
   GlassDialogTitle,
   GlassDialogTrigger,
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuLabel,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+  GlassInput,
+  GlassInputError,
   GlassLayer,
   GlassLens,
+  GlassMenu,
+  GlassMenuCheckboxItem,
+  GlassMenuContent,
+  GlassMenuItem,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuShortcut,
+  GlassMenuSub,
+  GlassMenuSubContent,
+  GlassMenuSubTrigger,
+  GlassMenuTrigger,
+  GlassPopover,
+  GlassPopoverClose,
+  GlassPopoverContent,
+  GlassPopoverDescription,
+  GlassPopoverTitle,
+  GlassPopoverTrigger,
+  GlassPopupAnchor,
+  GlassPopupSurface,
+  GlassPopupText,
   GlassProvider,
   GlassRangeSlider,
+  GlassSearch,
+  GlassSelect,
+  GlassSelectContent,
+  GlassSelectItem,
+  GlassSelectTrigger,
+  GlassSelectValue,
+  GlassSlideToConfirm,
+  GlassSweepHost,
   GlassSwitch,
   GlassTab,
   GlassTabList,
   GlassTabPanel,
   GlassTabs,
+  GlassToast,
+  GlassToastAction,
+  GlassToastClose,
+  GlassToastDescription,
+  GlassToastTitle,
+  GlassToaster,
+  SWEEP,
+  cancelGlassSweep,
+  createAccordionController,
+  createDialogController,
+  createToaster,
+  glassTempo,
+  setGlassTempo,
+  sweepPage,
+  toast,
+  useGlassPopup,
 } from "../index.js"
 import { createTestRoot, hasNativeTestRenderer } from "../testing.js"
 import { createRoot } from "../root.js"
-import type { NativeRenderer } from "@gpuix/native/host"
+import type { EventPayload, NativeRenderer } from "@gpuix/native/host"
 
 describe("Solid glass host contracts", () => {
   it("does not spring the slider thumb from a guessed width before layout", () => {
@@ -424,5 +495,845 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
     app.renderer.nativeSimulateClick(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
     expect(open()).toBe(false)
     app.unmount()
+  })
+})
+
+interface SolidMockEl {
+  id: number
+  type: string
+  parentId: number | null
+  children: number[]
+  style: Record<string, unknown>
+  text: string | null
+  events: Set<string>
+  props: Record<string, unknown>
+}
+
+function createSolidMockHarness() {
+  const elements = new Map<number, SolidMockEl>()
+  let rootId: number | null = null
+  let focusedId: number | null = null
+
+  const removeFromParent = (childId: number) => {
+    const child = elements.get(childId)
+    if (!child || child.parentId == null) return
+    const parent = elements.get(child.parentId)
+    if (parent) parent.children = parent.children.filter((c) => c !== childId)
+    child.parentId = null
+  }
+
+  const renderer: NativeRenderer = {
+    applyBatch(batchJson: string) {
+      const ops = JSON.parse(batchJson) as Array<[string, ...unknown[]]>
+      const destroyed: number[] = []
+      for (const op of ops) {
+        const [code] = op
+        switch (code) {
+          case "createElement": {
+            const id = op[1] as number
+            const type = op[2] as string
+            elements.set(id, {
+              id,
+              type,
+              parentId: null,
+              children: [],
+              style: {},
+              text: null,
+              events: new Set(),
+              props: {},
+            })
+            break
+          }
+          case "destroyElement": {
+            const id = op[1] as number
+            const destroyRec = (target: number) => {
+              const node = elements.get(target)
+              if (!node) return
+              removeFromParent(target)
+              for (const cid of [...node.children]) destroyRec(cid)
+              elements.delete(target)
+              destroyed.push(target)
+            }
+            destroyRec(id)
+            if (rootId === id) rootId = null
+            break
+          }
+          case "appendChild": {
+            const parentId = op[1] as number
+            const childId = op[2] as number
+            removeFromParent(childId)
+            const p = elements.get(parentId)
+            const c = elements.get(childId)
+            if (p && c) {
+              p.children.push(childId)
+              c.parentId = parentId
+            }
+            break
+          }
+          case "insertBefore": {
+            const parentId = op[1] as number
+            const childId = op[2] as number
+            const beforeId = op[3] as number
+            removeFromParent(childId)
+            const p = elements.get(parentId)
+            const c = elements.get(childId)
+            if (p && c) {
+              const idx = p.children.indexOf(beforeId)
+              if (idx >= 0) p.children.splice(idx, 0, childId)
+              else p.children.push(childId)
+              c.parentId = parentId
+            }
+            break
+          }
+          case "setStyle": {
+            const node = elements.get(op[1] as number)
+            if (node) node.style = (op[2] as Record<string, unknown>) ?? {}
+            break
+          }
+          case "setText": {
+            const node = elements.get(op[1] as number)
+            if (node) node.text = op[2] as string
+            break
+          }
+          case "setEventListener": {
+            const node = elements.get(op[1] as number)
+            if (node) {
+              if (op[3]) node.events.add(op[2] as string)
+              else node.events.delete(op[2] as string)
+            }
+            break
+          }
+          case "setRoot": {
+            rootId = op[1] as number
+            break
+          }
+          case "setCustomProp": {
+            const node = elements.get(op[1] as number)
+            if (node) {
+              const k = op[2] as string
+              const v = op[3]
+              if (v === null || v === undefined) delete node.props[k]
+              else node.props[k] = v
+            }
+            break
+          }
+        }
+      }
+      return destroyed
+    },
+    focusElement(id) {
+      focusedId = id
+    },
+    getFocusedElementId() {
+      return focusedId
+    },
+    focusNext() {},
+    focusPrevious() {},
+    focusNextWithin() {},
+    focusPreviousWithin() {},
+    blur() {},
+  }
+
+  const root = createRoot(renderer)
+
+  const reachableIds = (): number[] => {
+    if (rootId == null) return []
+    const out: number[] = []
+    const walk = (id: number) => {
+      const el = elements.get(id)
+      if (!el) return
+      out.push(id)
+      for (const cid of el.children) walk(cid)
+    }
+    walk(rootId)
+    return out
+  }
+
+  const findAll = (pred: (el: SolidMockEl) => boolean): SolidMockEl[] => {
+    const out: SolidMockEl[] = []
+    for (const id of reachableIds()) {
+      const el = elements.get(id)
+      if (el && pred(el)) out.push(el)
+    }
+    return out
+  }
+
+  const hasText = (elId: number, needle: string): boolean => {
+    const node = elements.get(elId)
+    if (!node) return false
+    if (node.text === needle) return true
+    return node.children.some((cid) => hasText(cid, needle))
+  }
+
+  return {
+    root,
+    render: (fn: () => any) => {
+      root.render(fn)
+      root.flush()
+    },
+    unmount: () => root.unmount(),
+    getFocusedId: () => focusedId,
+    getElement: (id: number) => elements.get(id),
+    findAll,
+    findByType: (type: string) => findAll((el) => el.type === type),
+    findByRole: (role: string) => findAll((el) => el.props.role === role),
+    getAllText: () => findAll((el) => el.text !== null && el.text.length > 0).map((el) => el.text!),
+    hasText,
+    emit: (elementId: number, eventType: string, payload: Partial<EventPayload> = {}) => {
+      const handled = root.dispatch({ elementId, eventType, ...payload } as EventPayload)
+      root.flush()
+      return handled
+    },
+  }
+}
+
+describe("Solid Liquid Glass extended suite", () => {
+  const flushAsync = async (ms = 0) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  it("supports Checkbox / GlassCheckbox toggle, Space activation, indeterminate, and disabled", () => {
+    const h = createSolidMockHarness()
+    const seen: boolean[] = []
+    try {
+      h.render(() => (
+        <div>
+          <Checkbox label="Refraction" onCheckedChange={(v) => seen.push(v)} />
+          <GlassCheckbox
+            aria-label="Mixed"
+            defaultChecked={false}
+            indeterminate
+            disabled
+            onChange={(v) => seen.push(v)}
+          />
+        </div>
+      ))
+      const boxes = h.findByRole("checkbox")
+      expect(boxes).toHaveLength(2)
+      expect(boxes[0]!.props["aria-checked"]).toBe(true)
+      expect(boxes[1]!.props["aria-checked"]).toBe("mixed")
+      expect(boxes[1]!.props["aria-disabled"]).toBe(true)
+
+      h.emit(boxes[0]!.id, "click")
+      expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(false)
+      h.emit(boxes[0]!.id, "keyDown", { key: "space" })
+      expect(h.findByRole("checkbox")[0]!.props["aria-checked"]).toBe(true)
+
+      h.emit(boxes[1]!.id, "click")
+      expect(seen).toEqual([false, true])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("shares one <glass> in GlassButtonGroup, skips disabled items via arrow keys, and reveals hints", () => {
+    const h = createSolidMockHarness()
+    try {
+      h.render(() => (
+        <GlassButtonGroup orientation="horizontal">
+          <GlassButtonGroupItem reveal="Copy">One</GlassButtonGroupItem>
+          <GlassButtonGroupSeparator />
+          <GlassButtonGroupItem disabled>Locked</GlassButtonGroupItem>
+          <GlassButtonGroupText>Tools</GlassButtonGroupText>
+          <GlassButtonGroupItem>Two</GlassButtonGroupItem>
+        </GlassButtonGroup>
+      ))
+      expect(h.findByType("glass")).toHaveLength(1)
+      expect(h.findByRole("group")).toHaveLength(1)
+      const items = h.findByRole("button")
+      expect(items).toHaveLength(3)
+
+      h.emit(items[0]!.id, "mouseEnter")
+      expect(h.getAllText()).toContain("Copy")
+
+      h.emit(items[0]!.id, "keyDown", { key: "ArrowRight" })
+      expect(h.getFocusedId()).toBe(items[2]!.id)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassInput changes, clear button, and GlassInputError alert state", () => {
+    const h = createSolidMockHarness()
+    const [val, setVal] = createSignal("")
+    try {
+      h.render(() => (
+        <div>
+          <GlassInput
+            aria-label="Weave"
+            value={val()}
+            onValueChange={setVal}
+            clearLabel="Clear weave"
+          />
+          <GlassInputError match={val() === "bad"} hideAfter={0}>
+            Invalid pattern
+          </GlassInputError>
+        </div>
+      ))
+      const input = h.findByType("input")[0]!
+      expect(h.findByRole("alert")).toHaveLength(0)
+
+      h.emit(input.id, "change", { value: "bad" })
+      expect(h.findByRole("alert")).toHaveLength(1)
+      expect(h.getAllText()).toContain("Invalid pattern")
+
+      const clearBtn = h.findByRole("button").find((el) => el.props["aria-label"] === "Clear weave")!
+      h.emit(clearBtn.id, "click")
+      expect(val()).toBe("")
+      expect(h.findByRole("alert")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders GlassBadge and respects GlassProvider reducedMotion", () => {
+    const h = createSolidMockHarness()
+    try {
+      h.render(() => (
+        <GlassProvider reducedMotion>
+          <GlassBadge dotColor="#22c55e">LIVE</GlassBadge>
+        </GlassProvider>
+      ))
+      expect(h.findByType("glass")).toHaveLength(1)
+      expect(h.getAllText()).toContain("LIVE")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("opens GlassPopupSurface with transparent anchored layer and radial glass in GlassPopover", () => {
+    const h = createSolidMockHarness()
+    try {
+      h.render(() => (
+        <GlassPopover>
+          <GlassPopoverTrigger>Open Info</GlassPopoverTrigger>
+          <GlassPopoverContent>
+            <GlassPopoverTitle>Lens Optics</GlassPopoverTitle>
+            <GlassPopoverDescription>Refractive bezel</GlassPopoverDescription>
+            <GlassPopoverClose>Close Popover</GlassPopoverClose>
+          </GlassPopoverContent>
+        </GlassPopover>
+      ))
+      expect(h.findByType("anchored")).toHaveLength(0)
+      const trigger = h.findByRole("button")[0]!
+      h.emit(trigger.id, "mouseDown", { button: 0 })
+      h.emit(trigger.id, "click")
+
+      const anchored = h.findByType("anchored")
+      expect(anchored).toHaveLength(1)
+      expect(anchored[0]!.style.backgroundColor).toBe("transparent")
+      expect(h.findByType("glass").some((el) => el.props.bendMode === "radial")).toBe(true)
+      expect(h.getAllText()).toContain("Lens Optics")
+
+      const closeBtn = h.findByRole("button").find((el) => el.id !== trigger.id)!
+      h.emit(closeBtn.id, "click")
+      expect(h.findByType("anchored")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+
+    const h2 = createSolidMockHarness()
+    try {
+      h2.render(() => {
+        const popup = useGlassPopup({ defaultOpen: true, opening: "grow" })
+        return (
+          <GlassPopupAnchor popup={popup}>
+            <GlassPopupSurface popup={popup}>
+              <GlassPopupText>Custom Anchor</GlassPopupText>
+            </GlassPopupSurface>
+          </GlassPopupAnchor>
+        )
+      })
+      expect(h2.findByType("anchored")).toHaveLength(1)
+      expect(h2.getAllText()).toContain("Custom Anchor")
+    } finally {
+      h2.unmount()
+    }
+  })
+
+  it("supports GlassSelect shorthand options and composable selection on transparent anchored surface", () => {
+    const h = createSolidMockHarness()
+    const picked: string[] = []
+    try {
+      h.render(() => (
+        <GlassSelect
+          label="Finish"
+          options={[
+            { value: "matte", label: "Matte" },
+            { value: "gloss", label: "Gloss" },
+          ]}
+          onValueChange={(v) => picked.push(v)}
+        />
+      ))
+      const trigger =
+        h.findAll((el) => el.events.has("mouseDown") || el.events.has("click"))[0] ??
+        h.findByType("glass")[0]!
+      if (trigger.events.has("mouseDown")) h.emit(trigger.id, "mouseDown", { button: 0 })
+      if (trigger.events.has("click")) h.emit(trigger.id, "click")
+
+      const anchored = h.findByType("anchored")
+      expect(anchored).toHaveLength(1)
+      expect(anchored[0]!.style.backgroundColor).not.toBe("#1A1A1A")
+      const innerSurface = anchored[0]!.children
+        .map((cid) => h.getElement(cid))
+        .find((el) => el !== undefined)
+      expect(innerSurface?.style.backgroundColor).toBe("transparent")
+
+      expect(h.getAllText()).toContain("Matte")
+      expect(h.getAllText()).toContain("Gloss")
+      const second = h.findAll((el) => el.events.has("click") && h.hasText(el.id, "Gloss"))[0]!
+      h.emit(second.id, "click")
+      expect(picked).toEqual(["gloss"])
+    } finally {
+      h.unmount()
+    }
+
+    const h2 = createSolidMockHarness()
+    try {
+      h2.render(() => (
+        <GlassSelect defaultValue="twill">
+          <GlassSelectTrigger>
+            <GlassSelectValue placeholder="Choose" />
+          </GlassSelectTrigger>
+          <GlassSelectContent>
+            <GlassSelectItem value="twill">Twill</GlassSelectItem>
+          </GlassSelectContent>
+        </GlassSelect>
+      ))
+      expect(h2.findByType("glass").length).toBeGreaterThanOrEqual(1)
+    } finally {
+      h2.unmount()
+    }
+  })
+
+  it("attaches GlassDropdownMenu via asChild to GlassButtonGroupItem without nested <glass>", () => {
+    const h = createSolidMockHarness()
+    const selected: string[] = []
+    try {
+      h.render(() => (
+        <GlassButtonGroup>
+          <GlassButtonGroupItem onClick={() => selected.push("export")}>
+            Export
+          </GlassButtonGroupItem>
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger asChild>
+              <GlassButtonGroupItem>More</GlassButtonGroupItem>
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent>
+              <GlassDropdownMenuLabel>Actions</GlassDropdownMenuLabel>
+              <GlassDropdownMenuItem onSelect={() => selected.push("duplicate")}>
+                Duplicate
+              </GlassDropdownMenuItem>
+              <GlassDropdownMenuSeparator />
+              <GlassDropdownMenuItem destructive onSelect={() => selected.push("delete")}>
+                Delete
+              </GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        </GlassButtonGroup>
+      ))
+      expect(h.findByType("glass")).toHaveLength(1)
+      const moreBtn = h.findByRole("button")[1]!
+      h.emit(moreBtn.id, "mouseDown", { button: 0 })
+      h.emit(moreBtn.id, "click")
+
+      expect(h.findByRole("menu")).toHaveLength(1)
+      const items = h.findByRole("menuitem")
+      expect(items).toHaveLength(2)
+      h.emit(items[0]!.id, "click")
+      expect(selected).toEqual(["duplicate"])
+      expect(h.findByRole("menu")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("supports GlassMenu CheckboxItem, RadioGroup/RadioItem, Shortcut, and Submenu", () => {
+    const h = createSolidMockHarness()
+    const radios: string[] = []
+    const [checked, setChecked] = createSignal(false)
+    try {
+      h.render(() => (
+        <GlassMenu defaultOpen>
+          <GlassMenuTrigger>Menu</GlassMenuTrigger>
+          <GlassMenuContent>
+            <GlassMenuCheckboxItem
+              checked={checked()}
+              closeOnSelect={false}
+              onCheckedChange={setChecked}
+            >
+              Show Grid
+            </GlassMenuCheckboxItem>
+            <GlassMenuRadioGroup defaultValue="auto" onValueChange={(v) => radios.push(v)}>
+              <GlassMenuRadioItem value="auto" closeOnSelect={false}>
+                Auto
+              </GlassMenuRadioItem>
+              <GlassMenuRadioItem value="manual" closeOnSelect={false}>
+                Manual
+              </GlassMenuRadioItem>
+            </GlassMenuRadioGroup>
+            <GlassMenuItem>
+              Save
+              <GlassMenuShortcut>⌘S</GlassMenuShortcut>
+            </GlassMenuItem>
+            <GlassMenuSub>
+              <GlassMenuSubTrigger>Transform</GlassMenuSubTrigger>
+              <GlassMenuSubContent>
+                <GlassMenuItem>Rotate 90°</GlassMenuItem>
+              </GlassMenuSubContent>
+            </GlassMenuSub>
+          </GlassMenuContent>
+        </GlassMenu>
+      ))
+      expect(h.getAllText()).toContain("⌘S")
+      const cb = h.findByRole("menuitemcheckbox")[0]!
+      expect(cb.props["aria-checked"]).toBe(false)
+      h.emit(cb.id, "click")
+      expect(checked()).toBe(true)
+
+      const radioItems = h.findByRole("menuitemradio")
+      h.emit(radioItems[1]!.id, "click")
+      expect(radios).toEqual(["manual"])
+
+      const subTrigger = h
+        .findByRole("menuitem")
+        .find((el) => el.props["aria-expanded"] !== undefined)!
+      h.emit(subTrigger.id, "mouseEnter")
+      expect(h.getAllText()).toContain("Rotate 90°")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("drives GlassActionButton Promise lifecycle, droplets merge, error state, and resetKey", async () => {
+    const h = createSolidMockHarness()
+    const [rk, setRk] = createSignal(1)
+    let failNext = false
+    try {
+      h.render(() => (
+        <GlassActionButton
+          resetKey={rk()}
+          pendingLabel="Saving..."
+          successLabel="Saved"
+          errorLabel="Failed"
+          onAction={async () => {
+            await flushAsync(5)
+            if (failNext) throw new Error("boom")
+          }}
+        >
+          Commit
+        </GlassActionButton>
+      ))
+      let glassEl = h.findByType("glass")[0]!
+      expect(Array.isArray(glassEl.props.droplets)).toBe(true)
+      expect((glassEl.props.droplets as unknown[]).length).toBe(1)
+
+      h.emit(glassEl.id, "layout", { x: 0, y: 0, width: 180, height: 40 })
+      h.emit(glassEl.id, "click", { button: 0 })
+      glassEl = h.findByType("glass")[0]!
+      expect(glassEl.props.droplets).toBeUndefined()
+      expect(h.getAllText()).toContain("Saving...")
+
+      await flushAsync(20)
+      h.root.flush()
+      expect(h.getAllText()).toContain("Saved")
+
+      setRk(2)
+      h.root.flush()
+      glassEl = h.findByType("glass")[0]!
+      expect(h.getAllText()).toContain("Commit")
+      expect(Array.isArray(glassEl.props.droplets)).toBe(true)
+
+      failNext = true
+      h.emit(glassEl.id, "click", { button: 0 })
+      await flushAsync(20)
+      h.root.flush()
+      expect(h.getAllText()).toContain("Failed")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassSearch static filtering, async AbortController cancellation, and layer pills", async () => {
+    const h = createSolidMockHarness()
+    const signals: AbortSignal[] = []
+    const picked: string[] = []
+    try {
+      h.render(() => (
+        <GlassSearch
+          layersAfter={0}
+          layers={[
+            {
+              value: "fibers",
+              label: "Fibers",
+              items: [{ value: "cotton", label: "Cotton" }],
+            },
+            {
+              value: "remote",
+              label: "Remote",
+              search: async (q, signal) => {
+                signals.push(signal)
+                return q ? [{ value: `r:${q}`, label: `Async ${q}` }] : []
+              },
+            },
+          ]}
+          onAction={(item) => picked.push(item.value)}
+        />
+      ))
+      const input = h.findByType("input")[0]!
+      h.emit(input.id, "focus")
+      expect(h.getAllText()).toContain("Fibers")
+      expect(h.getAllText()).toContain("Remote")
+
+      h.emit(input.id, "change", { value: "cot" })
+      await flushAsync(10)
+      h.root.flush()
+      expect(signals).toHaveLength(1)
+      expect(signals[0]!.aborted).toBe(false)
+
+      h.emit(input.id, "change", { value: "cotton" })
+      await flushAsync(10)
+      h.root.flush()
+      expect(signals[0]!.aborted).toBe(true)
+      expect(h.getAllText()).toContain("Cotton")
+
+      const options = h.findByRole("option")
+      expect(options.length).toBeGreaterThanOrEqual(1)
+      h.emit(options[0]!.id, "click")
+      expect(picked).toEqual(["cotton"])
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("handles GlassSlideToConfirm drag confirm, rejected promise reset, and keyboard confirm", async () => {
+    const h = createSolidMockHarness()
+    let shouldReject = false
+    let confirms = 0
+    try {
+      h.render(() => (
+        <GlassSlideToConfirm
+          errorLabel="Try again"
+          onConfirm={async () => {
+            if (shouldReject) throw new Error("nope")
+            confirms++
+          }}
+        >
+          Slide to ship
+        </GlassSlideToConfirm>
+      ))
+      const slider = h.findByRole("slider")[0]!
+      shouldReject = true
+      h.emit(slider.id, "mouseDown", { button: 0, x: 10 })
+      h.emit(slider.id, "mouseMove", { x: 260 })
+      await flushAsync(10)
+      h.root.flush()
+      expect(h.getAllText()).toContain("Try again")
+      expect(h.findByRole("slider")[0]!.props["aria-valuenow"]).toBe(0)
+
+      shouldReject = false
+      h.emit(slider.id, "keyDown", { key: "enter" })
+      await flushAsync(10)
+      h.root.flush()
+      expect(confirms).toBe(1)
+      expect(h.getAllText()).toContain("Confirmed")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("supports GlassAccordion pills & tiles variants, controller, and navigation helpers", () => {
+    const h = createSolidMockHarness()
+    const ctrl = createAccordionController(["a"])
+    try {
+      h.render(() => (
+        <GlassAccordion variant="tiles" controller={ctrl} multiple>
+          <GlassAccordionList>
+            <GlassAccordionItem value="a">
+              <GlassAccordionTrigger>First</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Alpha Body
+                <GlassAccordionNext />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+            <GlassAccordionItem value="b">
+              <GlassAccordionTrigger>Second</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                Beta Body
+                <GlassAccordionPrevious />
+                <GlassAccordionClose />
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+          </GlassAccordionList>
+        </GlassAccordion>
+      ))
+      expect(h.getAllText()).toContain("Alpha Body")
+      expect(h.getAllText()).not.toContain("Beta Body")
+
+      ctrl.open("b", { multiple: true })
+      h.root.flush()
+      expect(h.getAllText()).toContain("Beta Body")
+
+      const closeBtn = h
+        .findByRole("button")
+        .find((el) => el.props["aria-label"] === "Close")!
+      h.emit(closeBtn.id, "click")
+      expect(ctrl.getValue()).not.toContain("b")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders GlassToaster over transparent window anchor, supports custom Toast and toast.promise", async () => {
+    const h = createSolidMockHarness()
+    const customToaster = createToaster({ maxVisible: 3, duration: 5000 })
+    try {
+      h.render(() => (
+        <div>
+          <GlassToaster toaster={toast} />
+          <GlassToaster toaster={customToaster}>
+            {(record) => (
+              <GlassToast>
+                <GlassToastTitle>{record.title as any}</GlassToastTitle>
+                <GlassToastDescription>{record.description as any}</GlassToastDescription>
+                <GlassToastAction />
+                <GlassToastClose />
+              </GlassToast>
+            )}
+          </GlassToaster>
+        </div>
+      ))
+      customToaster.info("Custom Notice", {
+        description: "Body copy",
+        action: { label: "Inspect", onAction: () => {} },
+      })
+      await toast.promise(Promise.resolve("v1"), {
+        loading: "Working",
+        success: (v) => `Done ${v}`,
+        error: "Err",
+      })
+      await flushAsync(10)
+      h.root.flush()
+
+      const anchored = h.findByType("anchored")
+      expect(anchored.length).toBeGreaterThanOrEqual(2)
+      for (const a of anchored) {
+        expect(a.style.backgroundColor).toBe("transparent")
+      }
+      expect(h.getAllText()).toContain("Custom Notice")
+      expect(h.getAllText()).toContain("Done v1")
+
+      const inspectBtn = h.findByRole("button").find((el) => h.hasText(el.id, "Inspect"))
+      if (inspectBtn) {
+        h.emit(inspectBtn.id, "click")
+        await flushAsync(5)
+      }
+    } finally {
+      toast.clear()
+      customToaster.clear()
+      h.unmount()
+    }
+  })
+
+  it("suppresses GlassSweepHost and cancels sweep under reducedMotion", async () => {
+    const h = createSolidMockHarness()
+    const [reduced, setReduced] = createSignal(false)
+    try {
+      h.render(() => (
+        <GlassProvider reducedMotion={reduced()}>
+          <GlassSweepHost />
+        </GlassProvider>
+      ))
+      expect(h.findByType("glass")).toHaveLength(0)
+
+      const started = sweepPage({
+        work: flushAsync(50),
+        tune: { ...SWEEP, gather: 5, duration: 120 },
+      })
+      expect(started).toBe(true)
+      await flushAsync(20)
+      h.root.flush()
+      expect(h.findByType("glass").length).toBeGreaterThanOrEqual(1)
+
+      setReduced(true)
+      h.root.flush()
+      await flushAsync(10)
+      h.root.flush()
+      expect(h.findByType("glass")).toHaveLength(0)
+    } finally {
+      cancelGlassSweep()
+      setGlassTempo("default")
+      expect(glassTempo()).toBe("default")
+      h.unmount()
+    }
+  })
+
+  it("supports GlassButton xl/icon/pull={false} and GlassDialog alert/controller/Footer/async Close once", async () => {
+    const h = createSolidMockHarness()
+    const events: Array<{ open: boolean; returnValue?: string }> = []
+    try {
+      h.render(() => (
+        <div>
+          <GlassButton size="xl" icon="★" iconPosition="start" pull={false}>
+            Hero
+          </GlassButton>
+          <GlassDialog
+            alert
+            defaultOpen
+            onOpenChange={(open, details) =>
+              events.push({ open, returnValue: details?.returnValue })
+            }
+          >
+            <GlassDialogContent>
+              <GlassDialogIcon>⚠</GlassDialogIcon>
+              <GlassDialogTitle>Delete Item</GlassDialogTitle>
+              <GlassDialogFooter>
+                <GlassDialogClose value="cancel">Cancel</GlassDialogClose>
+                <GlassDialogClose value="draft">Save Draft</GlassDialogClose>
+                <GlassDialogClose
+                  variant="destructive"
+                  value="deleted"
+                  action={() => flushAsync(5)}
+                >
+                  Confirm Delete
+                </GlassDialogClose>
+              </GlassDialogFooter>
+            </GlassDialogContent>
+          </GlassDialog>
+        </div>
+      ))
+
+      const heroBtn = h.findByType("glass").find((el) => el.props.role === "button")!
+      expect(heroBtn.props.pull).toBe(0)
+      expect(h.findByRole("alertdialog")).toHaveLength(1)
+
+      const deleteBtn = h.findByRole("button").find((el) => h.hasText(el.id, "Confirm Delete"))!
+      h.emit(deleteBtn.id, "click")
+      await flushAsync(25)
+      h.root.flush()
+
+      expect(events).toEqual([{ open: false, returnValue: "deleted" }])
+      expect(h.findByRole("alertdialog")).toHaveLength(0)
+    } finally {
+      h.unmount()
+    }
+
+    const hCtrl = createSolidMockHarness()
+    const ctrl = createDialogController()
+    try {
+      ctrl.open()
+      hCtrl.render(() => (
+        <GlassDialog controller={ctrl}>
+          <GlassDialogPortal>
+            <GlassDialogPopup>
+              <GlassDialogTitle>Controlled Modal</GlassDialogTitle>
+            </GlassDialogPopup>
+          </GlassDialogPortal>
+        </GlassDialog>
+      ))
+      expect(hCtrl.getAllText()).toContain("Controlled Modal")
+    } finally {
+      hCtrl.unmount()
+    }
   })
 })

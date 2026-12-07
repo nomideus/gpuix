@@ -19,14 +19,16 @@ on macOS and wgpu on Linux from one WGSL shader. Windows draws nothing for
 submodule; the published native package does not contain this feature. It does
 not sample other desktop windows or require compositor blur.
 
-React and Solid export `GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`,
-`GlassLens`, `GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` from
-`@gpuix/react/glass` and `@gpuix/solid/glass`, respectively. Tokens, optical
-defaults and keyboard navigation calculations are shared in `@gpuix/native/glass`.
-`GlassProvider` selects light/dark tokens. Run `examples/liquid-glass.tsx` for the
-React showcase, or `cd examples/solid && bun --hot liquid-glass.tsx` for the same
-screen in Solid. Both adapters honor cancelled button keys, tab focus movement,
-and primary-button-only slider dragging.
+React and Solid export the full Liquid Glass component suite from `@gpuix/react`
+(`@gpuix/react/glass`) and `@gpuix/solid` (`@gpuix/solid/glass`), backed by
+framework-neutral tokens, optics presets, keyboard navigation, toast queues,
+search ranking, slide gestures, and page sweep state in `@gpuix/native/glass`:
+
+- **Surfaces & Core Controls**: `GlassProvider` (including global/scoped `tempo` via `setGlassTempo` / `QUICK`), `GlassLayer` (with `cohesionGroup` & explicit SDF `droplets`), `GlassButton`, `Checkbox` / `GlassCheckbox`, `GlassButtonGroup` (`Item`, `Separator`, `Text`), `GlassInput` (`GlassInputError`), `GlassBadge`, `GlassCard` (`Header`, `Title`, `Description`, `Content`, `Footer`), `GlassTabs` / `GlassLens`, `GlassSwitch`, `GlassRangeSlider`, and `GlassDialog` (`alert`, `controller`, `createConfirm`, `Content`, `Icon`, `Footer`, `Close`).
+- **Popups & Menus**: `GlassPopupAnchor` / `GlassPopupSurface` / `GlassPopupText` / `useGlassPopup`, `GlassSelect`, `GlassPopover`, `GlassDropdownMenu` (supports attaching directly to `GlassButtonGroupItem`), and `GlassMenu` (`CheckboxItem`, `RadioGroup`, `RadioItem`, `Shortcut`, `Sub` / `SubTrigger` / `SubContent`).
+- **Interactive & Overlays**: `GlassActionButton` (Promise-bound state machine with liquid droplet merge), `GlassSearch` (static + `AbortController` async layers + budding pills), `GlassSlideToConfirm`, `GlassAccordion` (`pills` & `tiles`), `GlassToaster` / `GlassToast` (`toast`, `createToaster`, `.promise`), and `GlassSweepHost` (`sweepPage`, `sweepFrom`, `pullPage`, `SWEEP`).
+
+Run `examples/liquid-glass.tsx` for the React showcase, or `cd examples/solid && bun --hot liquid-glass.tsx` for the same screen in Solid. Both adapters honor cancelled button keys, tab focus movement, and primary-button-only slider dragging.
 
 ```tsx
 <GlassCard optics={{ blur: 12, refract: 24 }} style={{ width: 320 }}>

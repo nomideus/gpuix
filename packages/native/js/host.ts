@@ -719,6 +719,24 @@ export interface GlassOptics {
   shadowFlush?: boolean
 }
 
+export interface GlassDroplet {
+  /** Center offset from the glass body center in logical pixels. */
+  x: number
+  y: number
+  /** Circular droplet radius in logical pixels (used when width/height omitted). */
+  radius?: number
+  /** Optional explicit pill width in logical pixels. */
+  width?: number
+  /** Optional explicit pill height in logical pixels. */
+  height?: number
+  /** Corner radius in logical pixels (defaults to radius or min(halfW, halfH)). */
+  cornerRadius?: number
+  /** Smooth-min liquid bridge softness in logical pixels (default 14). */
+  softness?: number
+  /** Optional bevel override (defaults to main body bevel). */
+  bevel?: number
+}
+
 export interface GlassProps extends HostProps, GlassOptics {
   material?: GlassMaterial
   bendMode?: GlassBendMode
@@ -736,6 +754,7 @@ export interface GlassProps extends HostProps, GlassOptics {
   pull?: number
   cohesion?: number
   cohesionGroup?: string
+  droplets?: GlassDroplet[]
   pressed?: boolean
   hovered?: boolean
   disabled?: boolean
