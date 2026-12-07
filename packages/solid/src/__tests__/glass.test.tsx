@@ -25,6 +25,46 @@ import { createRoot } from "../root.js"
 import type { NativeRenderer } from "@gpuix/native/host"
 
 describe("Solid glass host contracts", () => {
+  it("reactively applies accessibility preferences through nested providers", () => {
+    const elements = new Map<number, { type: string; props: Record<string, any> }>()
+    const root = createRoot({
+      applyBatch(json: string) {
+        for (const [op, id, key, value] of JSON.parse(json)) {
+          if (op === "createElement") elements.set(id, { type: key, props: {} })
+          if (op === "setCustomProp") elements.get(id)!.props[key] = value
+          if (op === "destroyElement") elements.delete(id)
+        }
+        return []
+      },
+    } as NativeRenderer)
+    const [reduce, setReduce] = createSignal(false)
+    try {
+      root.render(() => (
+        <GlassProvider reducedMotion={reduce()} reducedTransparency={reduce()}>
+          <GlassProvider appearance="dark" reducedMotion={false}>
+            <GlassButton reducedMotion={false}>Save</GlassButton>
+            <GlassSwitch />
+          </GlassProvider>
+        </GlassProvider>
+      ))
+      for (const value of [false, true, false]) {
+        setReduce(value)
+        root.flush()
+        const glass = [...elements.values()].filter((el) => el.type === "glass")
+        expect(glass.length).toBe(2)
+        for (const el of glass) {
+          expect(!!el.props.reducedMotion).toBe(value)
+          expect(!!el.props.reducedTransparency).toBe(value)
+        }
+        const moving = [...elements.values()].filter((el) => el.props.motionPosition)
+        expect(moving.length).toBe(1)
+        expect(moving[0]!.props.motionPosition).toEqual({ x: 2, y: 2 })
+      }
+    } finally {
+      root.unmount()
+    }
+  })
+
   it("honors cancellation, moves tab focus, and ignores secondary slider buttons", () => {
     const roles = new Map<number, string>()
     let focused: number | null = null
@@ -43,6 +83,7 @@ describe("Solid glass host contracts", () => {
     let clicks = 0
     const selections: string[] = []
     const values: number[] = []
+    const switches: boolean[] = []
     try {
       root.render(() => (
         <div>
@@ -54,6 +95,7 @@ describe("Solid glass host contracts", () => {
             <GlassTab value="two">Two</GlassTab>
           </GlassTabs>
           <GlassRangeSlider defaultValue={20} onValueChange={(value) => values.push(value)} />
+          <GlassSwitch onCheckedChange={(value) => switches.push(value)} />
         </div>
       ))
       const ids = (role: string) => [...roles].filter(([, value]) => value === role).map(([id]) => id)
@@ -76,6 +118,21 @@ describe("Solid glass host contracts", () => {
       root.dispatch({ elementId: slider, eventType: "mouseUp", button: 2 })
       root.dispatch({ elementId: slider, eventType: "mouseMove", pressedButton: 0, x: 318 })
       expect(values).toEqual([50, 100])
+      const switchId = ids("switch")[0]!
+      root.dispatch({ elementId: switchId, eventType: "mouseDown", button: 2, x: 100 })
+      root.dispatch({ elementId: switchId, eventType: "mouseMove", pressedButton: 2, x: 150 })
+      root.dispatch({ elementId: switchId, eventType: "mouseUp", button: 2 })
+      expect(switches).toEqual([])
+      root.dispatch({ elementId: switchId, eventType: "mouseDown", button: 0, x: 100 })
+      root.dispatch({ elementId: switchId, eventType: "mouseMove", pressedButton: 0, x: 114 })
+      expect(switches).toEqual([])
+      root.dispatch({ elementId: switchId, eventType: "mouseUp", button: 0, x: 160 })
+      root.dispatch({ elementId: switchId, eventType: "click", button: 0 })
+      expect(switches).toEqual([true])
+      root.dispatch({ elementId: switchId, eventType: "mouseDown", button: 0, x: 130 })
+      root.dispatch({ elementId: switchId, eventType: "mouseUp", button: 0, x: 131 })
+      root.dispatch({ elementId: switchId, eventType: "click", button: 0 })
+      expect(switches).toEqual([true, false])
     } finally {
       root.unmount()
     }

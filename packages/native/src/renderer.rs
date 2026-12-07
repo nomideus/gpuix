@@ -3977,6 +3977,7 @@ fn sync_motion_states(
     tree: &crate::retained_tree::RetainedTree,
     states: &mut HashMap<u64, crate::motion::MotionState>,
     now: web_time::Instant,
+    reduce_motion: bool,
 ) -> (bool, Vec<(u64, u64)>) {
     states.retain(|id, _| tree.motion_ids.contains(id));
     let mut active = false;
@@ -4004,6 +4005,9 @@ fn sync_motion_states(
         };
         if let Err(error) = state.sync(source, now) {
             log::warn!("Invalid motion update for element {id}: {error}");
+        }
+        if reduce_motion {
+            state.finish();
         }
         let frame = state.frame(now);
         active |= frame.active;
@@ -4415,7 +4419,7 @@ impl GpuixView {
         let callback = self.event_callback.clone();
         let now = self.clock.now();
         let (motion_active, motion_settled) =
-            sync_motion_states(&tree, &mut self.motion_states, now);
+            sync_motion_states(&tree, &mut self.motion_states, now, cx.reduce_motion());
         let mut highlight_events = Vec::new();
 
         // Re-resolve against the tree as it is NOW. gpui calls this during
@@ -5375,7 +5379,7 @@ impl gpui::Render for GpuixView {
         let theme = Theme::dark();
         let now = self.clock.now();
         let (motion_active, motion_settled) =
-            sync_motion_states(&tree, &mut self.motion_states, now);
+            sync_motion_states(&tree, &mut self.motion_states, now, cx.reduce_motion());
         // Pruned by DECLARATION, not existence: an element that drops its
         // `highlight` prop keeps living, and its cached group list holds a copy
         // of every string in its subtree.

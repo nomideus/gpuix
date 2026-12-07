@@ -205,6 +205,7 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
             defaults={GLASS_OPTICS_PRESETS.thumb}
             variant="lens"
             bendMode="bezel"
+            motionPosition={{ x: thumbLeft, y: 4 }}
             pressed={dragging}
             disabled={disabled}
             interactive={false}

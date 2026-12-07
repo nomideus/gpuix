@@ -265,6 +265,57 @@ function createMockGlassHarness(): MockHarness {
 }
 
 describe("Liquid Glass (@gpuix/react)", () => {
+  it("updates accessibility preferences and preserves them through nested providers", () => {
+    const h = createMockGlassHarness()
+    try {
+      for (const reduce of [false, true, false]) {
+        h.render(
+          <GlassProvider reducedMotion={reduce} reducedTransparency={reduce}>
+            <GlassProvider appearance="dark" reducedMotion={false}>
+              <GlassButton reducedMotion={false}>Save</GlassButton>
+              <GlassSwitch />
+            </GlassProvider>
+          </GlassProvider>
+        )
+        for (const glass of h.findByType("glass")) {
+          expect(!!glass.props.reducedMotion).toBe(reduce)
+          expect(!!glass.props.reducedTransparency).toBe(reduce)
+          expect(glass.props.surfaceColor).toBe(GLASS_SURFACES.dark.surfaceColor)
+        }
+        const moving = h.findAll((el) => !!el.props.motionPosition)
+        expect(moving).toHaveLength(1)
+        expect(moving[0]!.props.motionPosition).toEqual({ x: 2, y: 2 })
+      }
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("drags the switch, commits once on release, and keeps normal clicks", () => {
+    const h = createMockGlassHarness()
+    const changes: boolean[] = []
+    try {
+      h.render(<GlassSwitch onCheckedChange={(value) => changes.push(value)} />)
+      const id = h.findByRole("switch")[0]!.id
+      h.emit(id, "mouseDown", { button: 2, x: 100 })
+      h.emit(id, "mouseMove", { pressedButton: 2, x: 150 })
+      expect(h.findByType("glass")[0]!.props.motionPosition).toEqual({ x: 2, y: 2 })
+      h.emit(id, "mouseDown", { button: 0, x: 100 })
+      h.emit(id, "mouseMove", { pressedButton: 0, x: 114 })
+      expect(h.findByType("glass")[0]!.props.motionPosition).toEqual({ x: 16, y: 2 })
+      expect(changes).toEqual([])
+      h.emit(id, "mouseUp", { button: 2 })
+      h.emit(id, "mouseUp", { button: 0, x: 160 })
+      h.emit(id, "click", { button: 0 })
+      expect(changes).toEqual([true])
+      expect(h.findByType("glass")[0]!.props.motionPosition).toEqual({ x: 22, y: 2 })
+      h.emit(id, "mouseDown", { button: 0, x: 130 })
+      h.emit(id, "mouseUp", { button: 0, x: 131 })
+      h.emit(id, "click", { button: 0 })
+      expect(changes).toEqual([true, false])
+    } finally { h.unmount() }
+  })
+
   it("honors cancelled Enter and Space events", () => {
     const h = createMockGlassHarness()
     const click = vi.fn()

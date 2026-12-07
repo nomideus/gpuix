@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useState } from "react"
 import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
-import { motion } from "../index.js"
+import { GlassSwitchDrag } from "@gpuix/native/glass"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -51,24 +51,26 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
     const { surface } = useGlassTheme()
     const [uncontrolledChecked, setUncontrolledChecked] = useState(defaultChecked)
     const [pressed, setPressed] = useState(false)
+    const [drag] = useState(() => new GlassSwitchDrag())
+    const [dragLeft, setDragLeft] = useState<number | undefined>()
     const isChecked =
       controlledChecked !== undefined ? controlledChecked : uncontrolledChecked
     const metrics = SWITCH_METRICS[size]
 
-    const toggle = useCallback(() => {
-      if (disabled) return
-      const next = !isChecked
+    const commit = useCallback((next: boolean) => {
+      if (disabled || next === isChecked) return
       if (controlledChecked === undefined) {
         setUncontrolledChecked(next)
       }
       onCheckedChange?.(next)
     }, [controlledChecked, disabled, isChecked, onCheckedChange])
+    const toggle = useCallback(() => commit(!isChecked), [commit, isChecked])
 
     const handleClick = useCallback(
       (_event: EventPayload) => {
-        toggle()
+        if (drag.takeClick()) toggle()
       },
-      [toggle]
+      [drag, toggle]
     )
 
     const handleKeyDown = useCallback(
@@ -86,9 +88,10 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
       [disabled, toggle]
     )
 
-    const thumbLeft = isChecked
+    const settledLeft = isChecked
       ? metrics.width - metrics.knobWidth - metrics.pad
       : metrics.pad
+    const thumbLeft = !disabled && dragLeft !== undefined ? dragLeft : settledLeft
 
     return (
       <div
@@ -102,13 +105,27 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
         tabIndex={disabled ? -1 : (tabIndex ?? 0)}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
-        onMouseDown={() => {
-          if (!disabled) setPressed(true)
+        onMouseDown={(event: EventPayload) => {
+          if (disabled || event.button !== 0 || typeof event.x !== "number") return
+          drag.start(event.x, settledLeft)
+          setPressed(true)
         }}
         // Down + move on one node arms pointer capture, so the release still
         // arrives after the pointer leaves the switch.
-        onMouseMove={() => {}}
-        onMouseUp={() => setPressed(false)}
+        onMouseMove={(event: EventPayload) => {
+          if (disabled || typeof event.x !== "number") return
+          setDragLeft(drag.move(event.x, metrics.pad, metrics.width - metrics.knobWidth - metrics.pad))
+        }}
+        onMouseUp={(event: EventPayload) => {
+          if (event.button !== 0) return
+          if (!disabled && typeof event.x === "number") {
+            drag.move(event.x, metrics.pad, metrics.width - metrics.knobWidth - metrics.pad)
+          }
+          const position = drag.end()
+          setPressed(false)
+          setDragLeft(undefined)
+          if (position !== undefined) commit(position > (metrics.width - metrics.knobWidth) / 2)
+        }}
         style={{
           position: "relative",
           display: "flex",
@@ -124,11 +141,10 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
           ...style,
         }}
       >
-        <motion.div
-          animate={{ left: thumbLeft }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
+        <div
           style={{
             position: "absolute",
+            left: thumbLeft,
             top: metrics.pad,
             width: metrics.knobWidth,
             height: metrics.knobHeight,
@@ -141,6 +157,7 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
             defaults={{ ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 }}
             variant="lens"
             bendMode="bezel"
+            motionPosition={{ x: thumbLeft, y: metrics.pad }}
             pressed={pressed}
             disabled={disabled}
             interactive={false}
@@ -151,7 +168,7 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
               pointerEvents: "none",
             }}
           />
-        </motion.div>
+        </div>
       </div>
     )
   }

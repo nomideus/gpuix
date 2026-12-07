@@ -723,6 +723,12 @@ export interface GlassProps extends HostProps, GlassOptics {
   material?: GlassMaterial
   bendMode?: GlassBendMode
   optics?: GlassOptics
+  /** Disable decorative motion, in addition to the system preference. */
+  reducedMotion?: boolean
+  /** Paint an opaque surfaceColor instead of sampling the backdrop. */
+  reducedTransparency?: boolean
+  /** Local layout target in logical pixels. Enables spring travel and speed-dependent optics. */
+  motionPosition?: { x: number; y: number }
   interactive?: boolean
   pressScale?: number
   pressGlow?: number

@@ -22,7 +22,7 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
     { variant, defaults, optics, style, children, ...explicit },
     ref
   ): ReactElement {
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion, reducedTransparency } = useGlassTheme()
     const { props, radius } = resolveGlassLayerProps({
       variant,
       defaults,
@@ -32,7 +32,13 @@ export const GlassLayer = forwardRef<PublicInstance, GlassLayerProps>(
     })
     return createElement(
       "glass",
-      { ...props, style: { borderRadius: radius, ...style }, ref },
+      {
+        ...props,
+        reducedMotion: reducedMotion || props.reducedMotion,
+        reducedTransparency: reducedTransparency || props.reducedTransparency,
+        style: { borderRadius: radius, ...style },
+        ref,
+      },
       children
     )
   }

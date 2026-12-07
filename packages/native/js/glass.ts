@@ -361,3 +361,38 @@ export function nextGlassTab(
 export function isGlassActivateKey(key: string | undefined): boolean {
   return key === "enter" || key === "Enter" || key === "space" || key === " "
 }
+
+/** Shared switch gesture: a drag commits on release and consumes its trailing click. */
+export class GlassSwitchDrag {
+  private origin: { x: number; left: number } | undefined
+  private position: number | undefined
+  private suppressClick = false
+
+  start(x: number, left: number): void {
+    this.origin = { x, left }
+    this.position = undefined
+    this.suppressClick = false
+  }
+
+  move(x: number, min: number, max: number): number | undefined {
+    if (!this.origin) return undefined
+    const delta = x - this.origin.x
+    if (this.position === undefined && Math.abs(delta) < 3) return undefined
+    this.position = Math.max(min, Math.min(max, this.origin.left + delta))
+    return this.position
+  }
+
+  end(): number | undefined {
+    const position = this.position
+    this.suppressClick = position !== undefined
+    this.origin = undefined
+    this.position = undefined
+    return position
+  }
+
+  takeClick(): boolean {
+    const allowed = !this.suppressClick
+    this.suppressClick = false
+    return allowed
+  }
+}

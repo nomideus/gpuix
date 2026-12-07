@@ -53,11 +53,61 @@ the first key-down, Space on release, and cancelled key events do not activate.
 Tab arrow navigation moves both selection and keyboard focus, skipping disabled
 tabs. Slider dragging starts and ends only with the primary mouse button.
 
+### Accessibility and motion
+
+On Linux, native motion and glass springs follow the XDG Settings portal's
+`org.freedesktop.appearance/reduced-motion` preference, including live changes.
+The preference arrives asynchronously; desktops without this portal key need
+an explicit application setting. `GlassProvider reducedMotion` and the
+`reducedMotion` prop on a glass layer disable decorative travel, stretch, hover
+and pull. Controls still change value, and press lighting updates immediately.
+Nested providers and per-layer props cannot cancel an ancestor's reduction.
+
+`GlassProvider reducedTransparency` (or the same prop on `GlassLayer`) replaces
+the lens with a rounded, opaque `surfaceColor`, without backdrop sampling,
+refraction, shadow or spring deformation. The surface color's alpha is ignored;
+explicit element/ancestor opacity still applies, for fades and disabled controls.
+Linux's XDG Settings portal has no standardized reduced-transparency key, so
+applications must expose this setting explicitly. These system integrations
+are Linux-only; no macOS or Windows accessibility support is claimed here.
+
+`GlassLens`, `GlassSwitch` and `GlassRangeSlider` use native position springs
+and velocity-dependent stretch/refraction. Travel stretches at most 12% along
+each axis and compresses the perpendicular axis by at most 5.4%. A faster
+travel increases magnification by up to 0.12 and bezel zoom by up to 0.08.
+Everything follows the automation clock, and settled springs stop scheduling
+frames. The switch supports primary-button dragging, commits at release, and
+suppresses the trailing click so it does not toggle twice.
+
+For custom decorative lenses, `motionPosition={{ x, y }}` declares the local
+layout target in logical pixels. Set the element's layout position to that
+target as well: native springs animate only the optical surface, not children
+or hitboxes. Local coordinates prevent page scrolling from causing deformation.
+Do not combine this with another position animation on the same lens. Tab-lens
+size changes keep their existing width/height transition independently of travel.
+
 Linux's `TestGpuixRenderer` is unavailable: its guarded React integration tests
 are skipped, not evidence of Linux rendering. Validate Linux pixels with the
 GPUI wgpu offscreen tests. The live renderer's screenshot API currently also
 requires macOS or Windows; Linux window-level visual and interaction checks
 remain a separate verification gate.
+
+Linux pixel checks (a Vulkan adapter or software Vulkan renderer is required):
+
+```bash
+cargo test --manifest-path packages/native/Cargo.toml --locked --lib
+cargo test --manifest-path packages/native/Cargo.toml --locked --lib \
+  glass_motion_and_opaque_fallback_render_offscreen -- --ignored
+# In the separate zed development worktree:
+cargo test -p gpui_wgpu --locked --lib
+```
+
+The wgpu regression compares clipped glass/shadows against full-frame rendering
+at 1×, 1.25×, 1.5× and 2×. Pixel tests write no images unless
+`GPUI_LIQUID_GLASS_DUMP_PNG=/existing/directory/glass.png` is set; diagnostic
+images are written next to that path. These checks exercise the native optical
+surface and GPU pipeline, not compositor input, monitor transitions, or the
+React/Solid-to-window event loop.
 
 ## Quickstart
 

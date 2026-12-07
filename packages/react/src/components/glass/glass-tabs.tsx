@@ -222,6 +222,7 @@ export interface GlassLensProps extends Omit<GlassLayerProps, "variant" | "child
 
 export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | null {
   const { value, listRect, tabRects } = useGlassTabsContext("GlassLens")
+  const { reducedMotion } = useGlassTheme()
   const activeRect = value !== undefined ? tabRects[value] : undefined
   if (!activeRect) return null
 
@@ -230,14 +231,11 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
 
   return (
     <motion.div
-      animate={{
+      animate={{ width: activeRect.width, height: activeRect.height }}
+      transition={{ duration: reducedMotion || rest.reducedMotion ? 0 : 0.2, ease: "easeOut" }}
+      style={{
         left,
         top,
-        width: activeRect.width,
-        height: activeRect.height,
-      }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
-      style={{
         position: "absolute",
         pointerEvents: "none",
       }}
@@ -247,6 +245,7 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
         {...rest}
         variant="lens"
         bendMode="bezel"
+        motionPosition={{ x: left, y: top }}
         style={{
           width: "100%",
           height: "100%",

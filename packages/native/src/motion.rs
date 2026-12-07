@@ -231,6 +231,10 @@ impl MotionState {
         self.valid.then(|| self.sample(now).0)
     }
 
+    pub(crate) fn finish(&mut self) {
+        self.from = self.target;
+    }
+
     fn sample(&self, now: Instant) -> (MotionStyle, bool) {
         let delay = seconds(self.transition.delay);
         let duration = seconds(self.transition.duration);
@@ -523,6 +527,45 @@ mod tests {
         assert_eq!(state.visible_style(started).unwrap().opacity, Some(0.0));
         assert!(!frame.active);
         assert!(frame.just_settled);
+    }
+
+    #[test]
+    fn reduced_motion_finishes_delayed_exit_once_and_can_retarget() {
+        let now = Instant::now();
+        let source = serde_json::json!({
+            "initial": { "left": 7, "opacity": 1 },
+            "animate": { "left": 137, "opacity": 0 },
+            "transition": { "duration": 2, "delay": 3 },
+            "isExit": true,
+            "generation": 4
+        });
+        let mut state = MotionState::new(&source, now).unwrap();
+        state.finish();
+        assert_eq!(state.visible_style(now).unwrap().left, Some(137.0));
+        assert_eq!(state.visible_style(now).unwrap().opacity, Some(0.0));
+        let frame = state.frame(now);
+        assert!(!frame.active);
+        assert!(frame.just_settled);
+        assert_eq!(frame.generation, 4);
+        state.finish();
+        assert!(!state.frame(now).just_settled);
+        state
+            .sync(
+                &serde_json::json!({
+                    "animate": { "left": 237 },
+                    "transition": { "duration": 1, "ease": "linear" }
+                }),
+                now,
+            )
+            .unwrap();
+        assert!(state.frame(now).active);
+        assert_eq!(
+            state
+                .visible_style(now + Duration::from_millis(500))
+                .unwrap()
+                .left,
+            Some(187.0)
+        );
     }
 
     #[test]

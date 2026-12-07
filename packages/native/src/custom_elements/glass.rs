@@ -59,6 +59,11 @@ pub const PULL_RETURN: Spring = Spring {
     damping: 28.0,
 };
 
+const LENS_TRAVEL: Spring = Spring {
+    stiffness: 520.0,
+    damping: 32.0,
+};
+
 /// Advance a scalar spring toward `target` over `dt` seconds.
 /// Returns `true` while the spring is still in motion.
 pub fn step_spring(state: &mut SpringState, target: f32, spring: Spring, dt: f32) -> bool {
@@ -336,6 +341,9 @@ const SUPPORTED_PROPS: &[&str] = &[
     "shadowSoftness",
     "shadowOffset",
     "shadowFlush",
+    "reducedMotion",
+    "reducedTransparency",
+    "motionPosition",
     "interactive",
     "pressScale",
     "pressGlow",
@@ -456,6 +464,9 @@ pub struct GlassConfig {
     pub pressed: Option<bool>,
     pub hovered: Option<bool>,
     pub disabled: bool,
+    pub reduced_motion: bool,
+    pub reduced_transparency: bool,
+    pub motion_position: Option<[f32; 2]>,
 }
 
 impl Default for GlassConfig {
@@ -511,6 +522,9 @@ impl Default for GlassConfig {
             pressed: None,
             hovered: None,
             disabled: false,
+            reduced_motion: false,
+            reduced_transparency: false,
+            motion_position: None,
         }
     }
 }
@@ -604,6 +618,15 @@ impl GlassConfig {
             "pressed" => self.pressed = value.as_bool(),
             "hovered" => self.hovered = value.as_bool(),
             "disabled" => self.disabled = value.as_bool().unwrap_or(defaults.disabled),
+            "reducedMotion" => self.reduced_motion = value.as_bool().unwrap_or(false),
+            "reducedTransparency" => self.reduced_transparency = value.as_bool().unwrap_or(false),
+            "motionPosition" => {
+                self.motion_position = value
+                    .get("x")
+                    .and_then(opt_f32)
+                    .zip(value.get("y").and_then(opt_f32))
+                    .map(|(x, y)| [x, y]);
+            }
             _ => {}
         }
     }
@@ -645,6 +668,7 @@ struct GlassAnimState {
     hover_y_spring: SpringState,
     pull_x_spring: SpringState,
     pull_y_spring: SpringState,
+    position_springs: Option<[SpringState; 2]>,
     last_tick: Option<web_time::Instant>,
 }
 
@@ -654,6 +678,28 @@ impl GlassAnimState {
             Some(prev) => now.saturating_duration_since(prev).as_secs_f32(),
             None => 0.0,
         };
+        let mut moving = false;
+        if let Some(target) = config.motion_position {
+            if config.reduced_motion || config.disabled {
+                self.position_springs = Some(target.map(SpringState::new));
+            } else {
+                let position = self
+                    .position_springs
+                    .get_or_insert_with(|| target.map(SpringState::new));
+                for (spring, target) in position.iter_mut().zip(target) {
+                    let active = step_spring(spring, target, LENS_TRAVEL, dt);
+                    // Position is in pixels, not normalized press units. f32 rounding
+                    // can otherwise leave a settled lens scheduling frames forever.
+                    if (spring.value - target).abs() <= 0.01 && spring.velocity.abs() <= 0.01 {
+                        *spring = SpringState::new(target);
+                    } else {
+                        moving |= active;
+                    }
+                }
+            }
+        } else {
+            self.position_springs = None;
+        }
 
         let active_hover = if config.disabled {
             false
@@ -667,6 +713,14 @@ impl GlassAnimState {
         };
 
         let target_press = if active_press { 1.0 } else { 0.0 };
+        if config.reduced_motion {
+            self.press_spring = SpringState::new(target_press);
+            self.hover_x_spring = SpringState::default();
+            self.hover_y_spring = SpringState::default();
+            self.pull_x_spring = SpringState::default();
+            self.pull_y_spring = SpringState::default();
+            return false;
+        }
         let (target_hx, target_hy) = if active_hover && !active_press {
             (0.015, 0.012)
         } else {
@@ -690,7 +744,6 @@ impl GlassAnimState {
             (0.0, 0.0)
         };
 
-        let mut moving = false;
         moving |= step_spring(&mut self.press_spring, target_press, PRESS, dt);
         moving |= step_spring(&mut self.hover_x_spring, target_hx, HOVER_X, dt);
         moving |= step_spring(&mut self.hover_y_spring, target_hy, HOVER_Y, dt);
@@ -733,16 +786,28 @@ fn build_liquid_glass_primitive(
 ) -> (gpui::LiquidGlass, bool) {
     let base_w = f32::from(bounds_css.size.width).max(1.0);
     let base_h = f32::from(bounds_css.size.height).max(1.0);
+    // Component-local targets exclude scrolling/window movement from the velocity signal.
+    let (offset, velocity) = match (config.motion_position, anim.position_springs) {
+        (Some(target), Some(position)) if !config.reduced_motion && !config.disabled => (
+            [position[0].value - target[0], position[1].value - target[1]],
+            [position[0].velocity, position[1].velocity],
+        ),
+        _ => ([0.0; 2], [0.0; 2]),
+    };
+    let stretch = velocity.map(|speed| (speed.abs() * 0.00012).min(0.12));
+    let travel = (velocity[0].hypot(velocity[1]) / 600.0).min(1.0);
     let (swell_x, swell_y) = pressed_lens(anim.press_spring.value, config.press_scale);
-    let scale_x = swell_x + anim.hover_x_spring.value;
-    let scale_y = swell_y + anim.hover_y_spring.value;
+    let scale_x = swell_x + anim.hover_x_spring.value + stretch[0] - stretch[1] * 0.45;
+    let scale_y = swell_y + anim.hover_y_spring.value + stretch[1] - stretch[0] * 0.45;
 
     let body_w_css = (base_w * scale_x).max(1.0);
     let body_h_css = (base_h * scale_y).max(1.0);
-    let body_x_css =
-        f32::from(bounds_css.origin.x) - (body_w_css - base_w) * 0.5 + anim.pull_x_spring.value;
-    let body_y_css =
-        f32::from(bounds_css.origin.y) - (body_h_css - base_h) * 0.5 + anim.pull_y_spring.value;
+    let body_x_css = f32::from(bounds_css.origin.x) - (body_w_css - base_w) * 0.5
+        + anim.pull_x_spring.value
+        + offset[0];
+    let body_y_css = f32::from(bounds_css.origin.y) - (body_h_css - base_h) * 0.5
+        + anim.pull_y_spring.value
+        + offset[1];
     let body_bounds_css = Bounds {
         origin: gpui::point(gpui::px(body_x_css), gpui::px(body_y_css)),
         size: gpui::size(gpui::px(body_w_css), gpui::px(body_h_css)),
@@ -996,7 +1061,12 @@ fn build_liquid_glass_primitive(
         border_color,
         outline_color,
         metrics: [unit, device_px, css_px, bevel],
-        refraction_a: [band_du, refract, config.magnify, config.dispersion],
+        refraction_a: [
+            band_du,
+            refract * (1.0 + travel * 0.15),
+            config.magnify + travel * 0.12,
+            config.dispersion,
+        ],
         refraction_b: [
             config.blur_center,
             config.blur_edge,
@@ -1036,7 +1106,7 @@ fn build_liquid_glass_primitive(
         bezel_params: [
             config.bezel_depth.max(0.0) / unit_css,
             config.bezel_bend / unit_css,
-            config.bezel_zoom.clamp(0.25, 8.0),
+            (config.bezel_zoom + travel * 0.08).clamp(0.25, 8.0),
             config.bezel_shine.clamp(0.0, 1.0),
         ],
         dir_radial: [light_dir[0], light_dir[1], radial_x, radial_y],
@@ -1192,12 +1262,47 @@ impl gpui::Element for LiquidGlassElement {
             });
         }
 
-        window.paint_liquid_glass(primitive);
+        if self.config.reduced_transparency {
+            window.paint_quad(opaque_glass_quad(
+                bounds,
+                self.style.as_ref(),
+                &self.config,
+                primitive.opacity,
+            ));
+        } else {
+            window.paint_liquid_glass(primitive);
+        }
         self.child.paint(window, cx);
     }
 }
 
 // ── CustomElement Adapter ────────────────────────────────────────────
+
+fn opaque_glass_quad(
+    bounds: Bounds<Pixels>,
+    style: Option<&crate::style::StyleDesc>,
+    config: &GlassConfig,
+    opacity: f32,
+) -> gpui::PaintQuad {
+    let [r, g, b, _] = config.surface_color;
+    gpui::fill(
+        bounds,
+        gpui::Rgba {
+            r,
+            g,
+            b,
+            a: opacity,
+        },
+    )
+    .corner_radii(
+        resolved_corner_radii_css(
+            style,
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        )
+        .map(|radius| gpui::px(*radius)),
+    )
+}
 
 pub struct GlassElement {
     id: u64,
@@ -1230,9 +1335,18 @@ impl CustomElement for GlassElement {
         &mut self,
         ctx: CustomRenderContext,
         _window: &mut Window,
-        _cx: &mut gpui::Context<GpuixView>,
+        cx: &mut gpui::Context<GpuixView>,
     ) -> gpui::AnyElement {
-        let config = self.config.clone();
+        let mut config = self.config.clone();
+        config.reduced_motion |= cx.reduce_motion() || config.reduced_transparency;
+        if config.reduced_motion {
+            config.press_scale = 0.0;
+            config.pull = 0.0;
+            config.cursor_light = false;
+        }
+        if config.reduced_transparency {
+            config.cohesion = 0.0;
+        }
         let style_owned = ctx.style.cloned();
 
         let mut el = gpui::div().id(ElementId::Name(format!("__gpuix_glass_{}", self.id).into()));
@@ -1552,6 +1666,224 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reduced_motion_cancels_running_springs_without_losing_press_feedback() {
+        let now = web_time::Instant::now();
+        let mut anim = GlassAnimState {
+            hovered: true,
+            pressed_pointer: true,
+            hover_x_spring: SpringState {
+                value: 0.02,
+                velocity: 0.2,
+            },
+            pull_x_spring: SpringState {
+                value: 4.0,
+                velocity: 50.0,
+            },
+            ..Default::default()
+        };
+        let config = GlassConfig {
+            reduced_motion: true,
+            ..Default::default()
+        };
+        assert!(!anim.step(&config, now));
+        assert_eq!(anim.press_spring, SpringState::new(1.0));
+        assert_eq!(anim.hover_x_spring, SpringState::default());
+        assert_eq!(anim.pull_x_spring, SpringState::default());
+        anim.pressed_pointer = false;
+        assert!(!anim.step(&config, now));
+        assert_eq!(anim.press_spring, SpringState::default());
+    }
+
+    #[test]
+    fn lens_velocity_deforms_then_settles_and_reduced_motion_snaps() {
+        let now = web_time::Instant::now();
+        let mut config = GlassConfig {
+            motion_position: Some([0.0, 0.0]),
+            ..Default::default()
+        };
+        let mut anim = GlassAnimState::default();
+        assert!(!anim.step(&config, now));
+        config.motion_position = Some([120.0, 0.0]);
+        assert!(anim.step(&config, now + std::time::Duration::from_millis(16)));
+        let moving = anim.position_springs.unwrap();
+        assert!(moving[0].value > 0.0 && moving[0].value < 120.0);
+        assert!(moving[0].velocity > 0.0);
+        assert_eq!(moving[1], SpringState::default());
+        let bounds = Bounds::new(
+            gpui::point(gpui::px(160.0), gpui::px(40.0)),
+            gpui::size(gpui::px(80.0), gpui::px(32.0)),
+        );
+        let paint = |config: &GlassConfig, anim: &GlassAnimState| {
+            build_liquid_glass_primitive(
+                1,
+                bounds,
+                gpui::size(gpui::px(400.0), gpui::px(200.0)),
+                1.0,
+                1.0,
+                None,
+                config,
+                anim,
+                &Default::default(),
+            )
+            .0
+        };
+        let primitive = paint(&config, &anim);
+        assert!(primitive.body_bounds.size.width.0 > 80.0);
+        assert!(primitive.body_bounds.size.width.0 <= 89.6);
+        assert!(primitive.body_bounds.size.height.0 < 32.0);
+        assert!(primitive.refraction_a[2] > config.magnify);
+        let mut slower = GlassAnimState::default();
+        let mut slower_config = GlassConfig {
+            motion_position: Some([0.0, 0.0]),
+            ..Default::default()
+        };
+        slower.step(&slower_config, now);
+        slower_config.motion_position = Some([30.0, 0.0]);
+        slower.step(&slower_config, now + std::time::Duration::from_millis(16));
+        let slower_primitive = paint(&slower_config, &slower);
+        assert!(slower_primitive.body_bounds.size.width.0 < primitive.body_bounds.size.width.0);
+        assert!(slower_primitive.refraction_a[2] < primitive.refraction_a[2]);
+        let paused = paint(&config, &anim);
+        anim.step(&config, now + std::time::Duration::from_millis(16));
+        assert_eq!(
+            paint(&config, &anim),
+            paused,
+            "a paused automation clock must freeze travel"
+        );
+        for frame in 2..180 {
+            anim.step(&config, now + std::time::Duration::from_millis(frame * 16));
+        }
+        assert!(!anim.step(&config, now + std::time::Duration::from_secs(3)));
+        assert_eq!(anim.position_springs.unwrap()[0], SpringState::new(120.0));
+        assert_eq!(paint(&config, &anim).body_bounds.size.width.0, 80.0);
+        config.motion_position = Some([10.0, 60.0]);
+        anim.step(&config, now + std::time::Duration::from_millis(3016));
+        let reverse = anim.position_springs.unwrap();
+        assert!(reverse[0].velocity < 0.0 && reverse[1].velocity > 0.0);
+        config.reduced_motion = true;
+        assert!(!anim.step(&config, now + std::time::Duration::from_millis(3032)));
+        assert_eq!(
+            anim.position_springs.unwrap(),
+            [SpringState::new(10.0), SpringState::new(60.0)]
+        );
+        assert_eq!(paint(&config, &anim).body_bounds.size.width.0, 80.0);
+        assert_eq!(paint(&config, &anim).refraction_a[2], config.magnify);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a Vulkan adapter; run explicitly for Linux glass pixel verification"]
+    fn glass_motion_and_opaque_fallback_render_offscreen() {
+        use gpui::{point, px, size, ContentMask, DevicePixels, Quad, Scene};
+        let context = gpui_wgpu::WgpuContext::new_offscreen().expect("GPU context");
+        let dimensions = size(DevicePixels(480), DevicePixels(180));
+        let mut renderer =
+            gpui_wgpu::WgpuRenderer::new_offscreen(&context, dimensions).expect("renderer");
+        let mask = ContentMask {
+            bounds: Bounds::new(
+                point(ScaledPixels(0.0), ScaledPixels(0.0)),
+                size(ScaledPixels(480.0), ScaledPixels(180.0)),
+            ),
+        };
+        let mut config = GlassConfig {
+            bend_mode: GlassBendMode::Bezel,
+            bezel_depth: 12.0,
+            bezel_bend: 10.0,
+            bezel_zoom: 1.06,
+            motion_position: Some([0.0, 0.0]),
+            surface_color: [0.1, 0.2, 0.3, 0.02],
+            ..Default::default()
+        };
+        let mut anim = GlassAnimState::default();
+        let now = web_time::Instant::now();
+        anim.step(&config, now);
+        let mut rendered = Vec::new();
+        for (index, name) in ["rest", "travel", "reduced-motion", "opaque"]
+            .iter()
+            .enumerate()
+        {
+            let x = if index == 0 { 60.0 } else { 240.0 };
+            let bounds = Bounds::new(point(px(x), px(55.0)), size(px(120.0), px(48.0)));
+            if index == 1 {
+                config.motion_position = Some([180.0, 0.0]);
+            }
+            if index == 2 {
+                config.reduced_motion = true;
+            }
+            anim.step(
+                &config,
+                now + std::time::Duration::from_millis(index as u64 * 16),
+            );
+            let mut scene = Scene::default();
+            for col in 0..40 {
+                scene.insert_primitive(Quad {
+                    bounds: Bounds::new(
+                        point(ScaledPixels(col as f32 * 12.0), ScaledPixels(0.0)),
+                        size(ScaledPixels(12.0), ScaledPixels(180.0)),
+                    ),
+                    content_mask: mask,
+                    background: gpui::rgb(if col % 2 == 0 { 0xe9c46a } else { 0x264653 }).into(),
+                    ..Default::default()
+                });
+            }
+            if index == 3 {
+                let quad = opaque_glass_quad(bounds, None, &config, 1.0);
+                scene.insert_primitive(Quad {
+                    bounds: bounds.scale(1.0),
+                    content_mask: mask,
+                    background: quad.background,
+                    corner_radii: quad
+                        .corner_radii
+                        .map(|radius| ScaledPixels(f32::from(*radius))),
+                    ..Default::default()
+                });
+            } else {
+                let (mut primitive, _) = build_liquid_glass_primitive(
+                    1,
+                    bounds,
+                    size(px(480.0), px(180.0)),
+                    1.0,
+                    1.0,
+                    None,
+                    &config,
+                    &anim,
+                    &Default::default(),
+                );
+                primitive.content_mask = mask;
+                scene.insert_primitive(primitive);
+            }
+            scene.finish();
+            let mut pixels = vec![0; 480 * 180 * 4];
+            renderer
+                .render_to_pixels(&scene, dimensions, &mut pixels)
+                .expect("pixels");
+            if let Some(path) = std::env::var_os("GPUI_LIQUID_GLASS_DUMP_PNG") {
+                image::save_buffer(
+                    std::path::Path::new(&path).with_file_name(format!("glass-native-{name}.png")),
+                    &pixels,
+                    480,
+                    180,
+                    image::ColorType::Rgba8,
+                )
+                .expect("PNG");
+            }
+            rendered.push(pixels);
+        }
+        assert_ne!(rendered[0], rendered[1]);
+        assert_ne!(rendered[1], rendered[2]);
+        for x in 270..330 {
+            let offset = (80 * 480 + x) * 4;
+            assert!(
+                rendered[3][offset..offset + 4]
+                    .iter()
+                    .zip([26_u8, 51, 77, 255])
+                    .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
+                "opaque surface must hide every stripe, even with a transparent surfaceColor"
+            );
+        }
+    }
+
+    #[test]
     fn cohesion_changes_request_one_correction_frame() {
         let mut state = GlassRegistryState::default();
         let mut entry = GlassPaintedEntry {
@@ -1701,6 +2033,29 @@ mod tests {
         assert!(prim.bounds.size.width.0 > prim.body_bounds.size.width.0);
         assert!(prim.metrics[0] > 0.0);
         assert!((prim.refraction_b[3] * (40.0 / 120.0) - 12.0).abs() < 1e-3);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let (scaled, _) = build_liquid_glass_primitive(
+                1,
+                bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                scale,
+                1.0,
+                None,
+                &config,
+                &anim,
+                &registry,
+            );
+            assert_eq!(scaled.body_bounds.origin.x.0, 20.0 * scale);
+            assert_eq!(scaled.body_bounds.size.width.0, 108.0 * scale);
+            assert!((scaled.metrics[0] - scale / 3.0).abs() < 1e-5);
+            assert!((scaled.metrics[1] - 3.0 / scale).abs() < 1e-5);
+            assert!((scaled.metrics[2] - 3.0).abs() < 1e-5);
+            assert_eq!(scaled.bezel_params[0], 45.0);
+            assert_eq!(
+                scaled.near_box, prim.near_box,
+                "cohesion must stay in design units"
+            );
+        }
     }
 
     #[test]

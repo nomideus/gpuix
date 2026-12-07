@@ -22,6 +22,7 @@ import {
   GLASS_OPTICS_PRESETS,
   GLASS_RADII,
   GLASS_SURFACES,
+  GlassSwitchDrag,
   clampGlassSliderValue,
   glassSliderKeyValue,
   glassTabDirection,
@@ -84,11 +85,15 @@ function textOr(children: unknown, style: () => StyleDesc): JSX.Element {
 export interface GlassThemeValue {
   readonly appearance: GlassAppearance
   readonly surface: GlassSurfaceTokens
+  readonly reducedMotion: boolean
+  readonly reducedTransparency: boolean
 }
 
 export const GlassThemeContext = createContext<GlassThemeValue>({
   appearance: "light",
   surface: GLASS_SURFACES.light,
+  reducedMotion: false,
+  reducedTransparency: false,
 })
 
 /** The nearest `GlassProvider`'s theme. Its fields are reactive getters. */
@@ -99,10 +104,13 @@ export function useGlassTheme(): GlassThemeValue {
 export interface GlassProviderProps {
   appearance?: GlassAppearance
   surface?: Partial<GlassSurfaceTokens>
+  reducedMotion?: boolean
+  reducedTransparency?: boolean
   children?: JSX.Element
 }
 
 export function GlassProvider(props: GlassProviderProps): JSX.Element {
+  const parent = useGlassTheme()
   const surface = createMemo(() => {
     const base = GLASS_SURFACES[props.appearance ?? "light"]
     return props.surface ? { ...base, ...props.surface } : base
@@ -110,6 +118,8 @@ export function GlassProvider(props: GlassProviderProps): JSX.Element {
   const value: GlassThemeValue = {
     get appearance() { return props.appearance ?? "light" },
     get surface() { return surface() },
+    get reducedMotion() { return parent.reducedMotion || props.reducedMotion === true },
+    get reducedTransparency() { return parent.reducedTransparency || props.reducedTransparency === true },
   }
   return createComponent(GlassThemeContext.Provider, {
     value,
@@ -154,6 +164,8 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
   return jsx(
     "glass",
     mergeProps(() => resolved().props, {
+      get reducedMotion() { return theme.reducedMotion || resolved().props.reducedMotion },
+      get reducedTransparency() { return theme.reducedTransparency || resolved().props.reducedTransparency },
       get style() { return { borderRadius: resolved().radius, ...local.style } },
       get children() { return local.children },
       ref(element: HostElement) { local.ref?.(element) },
@@ -510,6 +522,7 @@ export interface GlassLensProps extends Omit<GlassLayerProps, "variant" | "child
 export function GlassLens(props: GlassLensProps): JSX.Element {
   const [local, rest] = splitProps(props, ["style"])
   const state = tabsContext("GlassLens")
+  const theme = useGlassTheme()
   const active = () => {
     const value = state.value()
     return value === undefined ? undefined : state.tabRect(value)
@@ -519,24 +532,29 @@ export function GlassLens(props: GlassLensProps): JSX.Element {
     keyed: true,
     get children() {
       return createComponent(motion.div, {
-        get animate() {
+        get animate() { return { width: active()!.width, height: active()!.height } },
+        get transition() { return { duration: theme.reducedMotion || props.reducedMotion ? 0 : 0.2, ease: "easeOut" as const } },
+        get style(): StyleDesc {
           const rect = active()!
           const list = state.listRect()
           return {
+            position: "absolute",
+            pointerEvents: "none",
             left: list ? rect.x - list.x : 0,
             top: list ? rect.y - list.y : 0,
-            width: rect.width,
-            height: rect.height,
           }
         },
-        transition: { duration: 0.2, ease: "easeOut" },
-        style: { position: "absolute", pointerEvents: "none" },
         get children() {
           return createComponent(
             GlassLayer,
             mergeProps({ defaults: GLASS_OPTICS_PRESETS.lens }, rest, {
               variant: "lens" as const,
               bendMode: "bezel" as const,
+              get motionPosition() {
+                const rect = active()!
+                const list = state.listRect()
+                return { x: list ? rect.x - list.x : 0, y: list ? rect.y - list.y : 0 }
+              },
               get style(): StyleDesc {
                 return { width: "100%", height: "100%", borderRadius: GLASS_RADII.tab, ...local.style }
               },
@@ -667,15 +685,22 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
   const theme = useGlassTheme()
   const [internal, setInternal] = createSignal(props.defaultChecked ?? false)
   const [pressed, setPressed] = createSignal(false)
+  const drag = new GlassSwitchDrag()
+  const [dragLeft, setDragLeft] = createSignal<number | undefined>()
   const checked = () => (props.checked !== undefined ? props.checked : internal())
   const disabled = () => props.disabled ?? false
   const metrics = () => SWITCH_METRICS[props.size ?? "md"]
-  const toggle = () => {
-    if (disabled()) return
-    const next = !checked()
+  const commit = (next: boolean) => {
+    if (disabled() || next === checked()) return
     if (props.checked === undefined) setInternal(next)
     props.onCheckedChange?.(next)
   }
+  const toggle = () => commit(!checked())
+  const settledLeft = () => {
+    const m = metrics()
+    return checked() ? m.width - m.knobWidth - m.pad : m.pad
+  }
+  const thumbLeft = () => !disabled() && dragLeft() !== undefined ? dragLeft()! : settledLeft()
   return jsx("div", {
     ref(element: HostElement) { props.ref?.(element) },
     role: "switch",
@@ -686,17 +711,33 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
     get "aria-labelledby"() { return props["aria-labelledby"] },
     get "aria-describedby"() { return props["aria-describedby"] },
     get tabIndex() { return disabled() ? -1 : (props.tabIndex ?? 0) },
-    onClick: toggle,
+    onClick() { if (drag.takeClick()) toggle() },
     onKeyDown(event: KeyEvent) {
       if (isGlassActivateKey(event.key)) toggle()
     },
-    onMouseDown() {
-      if (!disabled()) setPressed(true)
+    onMouseDown(event: EventPayload) {
+      if (disabled() || event.button !== 0 || typeof event.x !== "number") return
+      drag.start(event.x, settledLeft())
+      setPressed(true)
     },
     // Down + move on one node arms pointer capture, so the release still
     // arrives after the pointer leaves the switch.
-    onMouseMove() {},
-    onMouseUp() { setPressed(false) },
+    onMouseMove(event: EventPayload) {
+      if (disabled() || typeof event.x !== "number") return
+      const m = metrics()
+      setDragLeft(drag.move(event.x, m.pad, m.width - m.knobWidth - m.pad))
+    },
+    onMouseUp(event: EventPayload) {
+      if (event.button !== 0) return
+      const m = metrics()
+      if (!disabled() && typeof event.x === "number") {
+        drag.move(event.x, m.pad, m.width - m.knobWidth - m.pad)
+      }
+      const position = drag.end()
+      setPressed(false)
+      setDragLeft(undefined)
+      if (position !== undefined) commit(position > (m.width - m.knobWidth) / 2)
+    },
     get style(): StyleDesc {
       const m = metrics()
       return {
@@ -715,16 +756,12 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
       }
     },
     get children() {
-      return createComponent(motion.div, {
-        get animate() {
-          const m = metrics()
-          return { left: checked() ? m.width - m.knobWidth - m.pad : m.pad }
-        },
-        transition: { duration: 0.16, ease: "easeOut" },
+      return jsx("div", {
         get style(): StyleDesc {
           const m = metrics()
           return {
             position: "absolute",
+            left: thumbLeft(),
             top: m.pad,
             width: m.knobWidth,
             height: m.knobHeight,
@@ -738,6 +775,10 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
             defaults: { ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 },
             variant: "lens",
             bendMode: "bezel",
+            get motionPosition() {
+              const m = metrics()
+              return { x: thumbLeft(), y: m.pad }
+            },
             get pressed() { return pressed() },
             get disabled() { return disabled() },
             interactive: false,
@@ -911,6 +952,7 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
             defaults: GLASS_OPTICS_PRESETS.thumb,
             variant: "lens",
             bendMode: "bezel",
+            get motionPosition() { return { x: Math.max(0, (width() - THUMB_WIDTH) * ratio()), y: 4 } },
             get pressed() { return dragging() },
             get disabled() { return disabled() },
             interactive: false,
