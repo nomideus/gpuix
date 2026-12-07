@@ -317,9 +317,7 @@ impl CustomElement for DiffElement {
             }
 
             let row_data = data.clone();
-            let selection = selection.clone();
             let callback = callback.clone();
-            let row_theme = row_theme.clone();
             gpui::list(state, move |ix, _window, _app| {
                 render_row(
                     &row_data,

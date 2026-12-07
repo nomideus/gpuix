@@ -9,6 +9,15 @@ license-file = "LICENSE"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# The correctness lints the zed workspace denies. Style lints stay at clippy's
+# defaults: this crate still has style warnings, and denying them would fail
+# every clippy run until they are fixed.
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+declare_interior_mutable_const = "deny"
+redundant_clone = "deny"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

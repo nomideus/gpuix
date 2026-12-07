@@ -5591,7 +5591,7 @@ pub(crate) fn build_element(
                 selection: ctx.selection.clone(),
                 selectable: inherited.selectable,
                 selection_wash: inherited.selection_wash,
-                highlight_set: inherited.highlight.clone(),
+                highlight_set: inherited.highlight,
                 props: element.custom_props(),
                 glass_registry: ctx.glass_registry.clone(),
                 paint_reporter: paint_reporter(id, element.events(), ctx),
@@ -5664,7 +5664,7 @@ fn build_virtual_list(
             entry.get_mut().sync(
                 config,
                 window_start,
-                child_ids.clone(),
+                child_ids,
                 child_revisions,
                 &focusable_rows,
                 cx,
@@ -5688,7 +5688,7 @@ fn build_virtual_list(
             let entry = entry.insert(VirtualListEntry::new(
                 config,
                 window_start,
-                child_ids.clone(),
+                child_ids,
                 child_revisions,
                 row_focus_handles,
             ));

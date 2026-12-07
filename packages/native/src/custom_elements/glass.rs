@@ -847,6 +847,53 @@ fn build_liquid_glass_primitive(
         + field_corners_css.bottom_left)
         * 0.25;
 
+    let border_width_css = config
+        .border_width
+        .or_else(|| style.and_then(|s| s.border_width).map(|w| w as f32))
+        .unwrap_or(1.0)
+        .max(0.0);
+    let border_color = config
+        .border_color
+        .or_else(|| {
+            style
+                .and_then(|s| s.border_color.as_deref())
+                .and_then(crate::color::parse_color_rgba)
+                .map(|c| [c.r, c.g, c.b, c.a])
+        })
+        .unwrap_or([1.0, 1.0, 1.0, 0.35]);
+    let outline_color = config
+        .outline_color
+        .or_else(|| {
+            style
+                .and_then(|s| s.outline_color.as_deref())
+                .and_then(crate::color::parse_color_rgba)
+                .map(|c| [c.r, c.g, c.b, c.a])
+        })
+        .unwrap_or([1.0, 1.0, 1.0, 0.16]);
+
+    if config.reduced_transparency {
+        // The opaque fallback paints only the body, its corners, surface, and edge, so
+        // skip the optics. Cohesion is already off for reduced transparency.
+        let body_bounds = body_bounds_css.scale(scale);
+        return gpui::LiquidGlass {
+            bounds: body_bounds,
+            body_bounds,
+            corner_radii: Corners {
+                top_left: ScaledPixels(corners_css.top_left * scale),
+                top_right: ScaledPixels(corners_css.top_right * scale),
+                bottom_right: ScaledPixels(corners_css.bottom_right * scale),
+                bottom_left: ScaledPixels(corners_css.bottom_left * scale),
+            },
+            surface_color: config.surface_color,
+            border_color,
+            outline_color,
+            metrics: [unit, device_px, css_px, bevel],
+            lighting_b: [0.0, 0.0, 0.0, border_width_css / unit_css],
+            opacity: opacity.clamp(0.0, 1.0),
+            ..Default::default()
+        };
+    }
+
     let (near_count, near_box, near_shape, max_bridge_px) =
         if let Some(group) = config.effective_cohesion_group() {
             let res = select_cohesion_neighbors(
@@ -923,30 +970,6 @@ fn build_liquid_glass_primitive(
     if let Some(alpha) = config.tint_alpha {
         tint_color[3] = alpha.clamp(0.0, 1.0);
     }
-
-    let border_width_css = config
-        .border_width
-        .or_else(|| style.and_then(|s| s.border_width).map(|w| w as f32))
-        .unwrap_or(1.0)
-        .max(0.0);
-    let border_color = config
-        .border_color
-        .or_else(|| {
-            style
-                .and_then(|s| s.border_color.as_deref())
-                .and_then(crate::color::parse_color_rgba)
-                .map(|c| [c.r, c.g, c.b, c.a])
-        })
-        .unwrap_or([1.0, 1.0, 1.0, 0.35]);
-    let outline_color = config
-        .outline_color
-        .or_else(|| {
-            style
-                .and_then(|s| s.outline_color.as_deref())
-                .and_then(crate::color::parse_color_rgba)
-                .map(|c| [c.r, c.g, c.b, c.a])
-        })
-        .unwrap_or([1.0, 1.0, 1.0, 0.16]);
 
     let shadow_opacity = config
         .shadow_opacity
@@ -2139,6 +2162,30 @@ mod tests {
             assert_eq!(opaque.bounds.origin.x, gpui::px(20.0));
             assert_eq!(opaque.bounds.size.width, gpui::px(108.0));
             assert_eq!(opaque.border_widths.top, gpui::px(1.0));
+            // The reduced-transparency shortcut must paint the same quad as the full primitive.
+            let reduced = GlassConfig {
+                reduced_transparency: true,
+                ..config.clone()
+            };
+            let fast = opaque_glass_quad(
+                &build_liquid_glass_primitive(
+                    1,
+                    bounds,
+                    gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                    scale,
+                    1.0,
+                    None,
+                    &reduced,
+                    &anim,
+                    &registry,
+                ),
+                scale,
+            );
+            assert_eq!(fast.bounds, opaque.bounds);
+            assert_eq!(fast.corner_radii, opaque.corner_radii);
+            assert_eq!(fast.background, opaque.background);
+            assert_eq!(fast.border_widths, opaque.border_widths);
+            assert_eq!(fast.border_color, opaque.border_color);
         }
     }
 
