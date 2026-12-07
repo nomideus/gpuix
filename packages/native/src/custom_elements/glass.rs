@@ -1337,6 +1337,7 @@ impl CustomElement for GlassElement {
     ) -> gpui::AnyElement {
         let mut config = self.config.clone();
         config.reduced_motion |= cx.reduce_motion();
+        config.reduced_transparency |= cx.reduce_transparency();
         if config.reduced_motion {
             config.press_scale = 0.0;
             config.pull = 0.0;

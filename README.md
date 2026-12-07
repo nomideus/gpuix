@@ -55,10 +55,12 @@ tabs. Slider dragging starts and ends only with the primary mouse button.
 
 ### Accessibility and motion
 
-On Linux, native motion and glass springs follow the XDG Settings portal's
-`org.freedesktop.appearance/reduced-motion` preference, including live changes.
-The preference arrives asynchronously; desktops without this portal key need
-an explicit application setting. The system preference (or GPUI's
+Native motion and glass springs follow the system's reduced-motion preference,
+including live changes: **System Settings → Accessibility → Display → Reduce
+motion** on macOS, and the XDG Settings portal's
+`org.freedesktop.appearance/reduced-motion` on Linux. The preference arrives
+asynchronously, just after the window opens; Linux desktops without this portal
+key need an explicit application setting. The system preference (or GPUI's
 `App::set_reduce_motion(true)`) applies to **all** native `motion.div` animations,
 not just glass: targets are applied immediately, including delayed animations
 and `AnimatePresence` exits. Completion is emitted once so exit cleanup runs.
@@ -78,9 +80,10 @@ opacity still applies, for fades and disabled controls. The fallback preserves
 `borderColor` and `borderWidth` so a selected lens remains distinct from a
 same-colored tab list; the border follows opacity as well. An explicit zero
 border width or transparent border color still hides the border.
-Linux's XDG Settings portal has no standardized reduced-transparency key, so
-applications must expose this setting explicitly. These system integrations
-are Linux-only; no macOS or Windows accessibility support is claimed here.
+On macOS, **Reduce transparency** in the same settings pane turns this on for
+every glass layer, live. Linux's XDG Settings portal has no standardized
+reduced-transparency key, so Linux applications must expose this setting
+explicitly. Windows follows neither system preference.
 
 `GlassLens`, `GlassSwitch` and `GlassRangeSlider` use native position springs
 and velocity-dependent stretch/refraction. Travel stretches at most 12% along
