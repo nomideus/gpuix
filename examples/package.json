@@ -7,7 +7,7 @@
     "counter": "bun --hot counter.tsx",
     "diff": "bun --hot diff.tsx",
     "test": "vitest run --exclude '**/*.perf.test.tsx'",
-    "test:perf": "NODE_ENV=production vitest run --no-file-parallelism chat.perf.test.tsx timeline.perf.test.tsx rerender.perf.test.tsx",
+    "test:perf": "NODE_ENV=production vitest run --no-file-parallelism chat.perf.test.tsx timeline.perf.test.tsx rerender.perf.test.tsx liquid-glass.perf.test.tsx",
     "native-text": "bun --hot native-text.tsx",
     "liquid-glass": "bun --hot liquid-glass.tsx",
     "liquid-glass-solid": "cd solid && bun --hot liquid-glass.tsx",

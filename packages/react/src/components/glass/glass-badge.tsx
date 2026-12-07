@@ -22,7 +22,9 @@ export const GlassBadge = forwardRef<PublicInstance, GlassBadgeProps>(
     {
       children,
       dotColor,
-      speed = 0.4,
+      // Off by default: GPUI redraws the whole window for each step of the flow,
+      // so every glass on screen pays for it.
+      speed = 0,
       tint = 0.82,
       material = "clear",
       accentColor,

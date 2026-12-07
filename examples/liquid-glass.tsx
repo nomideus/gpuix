@@ -131,7 +131,7 @@ const SEARCH_LAYERS: GlassSearchLayer[] = [
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function App() {
+export function App() {
   const [appearance, setAppearance] = useState<GlassAppearance>("light")
   const [material, setMaterial] = useState<GlassMaterial>("clear")
   const [tempo, setTempo] = useState<GlassTempo>("default")
@@ -747,9 +747,16 @@ function App() {
   )
 }
 
-render(<App />, {
-  title: "Liquid Glass — GPUIX",
-  width: 1040,
-  height: 740,
-  focus: process.env.GPUIX_BACKGROUND !== "1",
-})
+const isEntryPoint =
+  typeof Bun !== "undefined"
+    ? Bun.isStandaloneExecutable || Bun.main === import.meta.path
+    : typeof process !== "undefined" && process.argv[1]?.endsWith("liquid-glass.tsx")
+
+if (isEntryPoint) {
+  render(<App />, {
+    title: "Liquid Glass — GPUIX",
+    width: 1040,
+    height: 740,
+    focus: process.env.GPUIX_BACKGROUND !== "1",
+  })
+}

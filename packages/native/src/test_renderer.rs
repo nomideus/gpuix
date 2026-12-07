@@ -1084,6 +1084,30 @@ impl TestGpuixRenderer {
         })
     }
 
+    /// Render the current frame `count` times on the GPU and read each one back,
+    /// without encoding it, and return the mean milliseconds per frame. The same
+    /// path as `capture_screenshot`, for frame-cost measurements.
+    #[napi]
+    pub fn render_frames(&self, count: u32) -> Result<f64> {
+        with_test_state(|cx, window, view| {
+            let view = view.clone();
+            cx.update_window(window, |_, window, app| {
+                view.update(app, |_, cx| cx.notify());
+                window.refresh();
+            })
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+            cx.run_until_parked();
+
+            let count = count.max(1);
+            let started = std::time::Instant::now();
+            for _ in 0..count {
+                cx.capture_screenshot(window)
+                    .map_err(|e| Error::from_reason(format!("Frame render failed: {e}")))?;
+            }
+            Ok(started.elapsed().as_secs_f64() * 1000.0 / f64::from(count))
+        })
+    }
+
     /// Return and clear all collected events since the last drain.
     /// Events are collected synchronously — no event loop queuing.
     #[napi]

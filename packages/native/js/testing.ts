@@ -109,6 +109,7 @@ interface NativeTestRendererApi extends NativeRenderer {
   getSyntaxCacheStats(): number[]
   clearSelection(): void
   captureScreenshot(path: string): void
+  renderFrames(count: number): number
 }
 
 interface NativeTestRendererConstructor {
@@ -719,6 +720,15 @@ export class TestRenderer implements NativeRenderer {
   captureScreenshot(path: string): void {
     this.native.flush()
     this.native.captureScreenshot(path)
+  }
+
+  /**
+   * Render the current frame `count` times on the GPU, read each back without
+   * encoding it, and return the mean milliseconds per frame.
+   */
+  renderFrames(count: number): number {
+    this.native.flush()
+    return this.native.renderFrames(count)
   }
 
   /** Whether the native GPUI test renderer is available. Always true. */

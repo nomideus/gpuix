@@ -1366,7 +1366,11 @@ impl gpui::Element for LiquidGlassElement {
 
         if self.config.interactive && !self.config.disabled {
             let anim_move = self.anim_state.clone();
-            let track_cursor = self.config.cursor_light || self.config.pull > 0.0;
+            // A hover only changes pixels through the cursor light; pull moves the
+            // glass only while it is pressed. Any other move must not redraw the
+            // window, which repaints every glass on it.
+            let light_follows = self.config.cursor_light;
+            let pull_follows = self.config.pull > 0.0;
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -1376,7 +1380,7 @@ impl gpui::Element for LiquidGlassElement {
                     return;
                 }
                 anim.cursor_pos = Some(event.position);
-                if track_cursor && (anim.pressed_pointer || anim.hovered) {
+                if light_follows || (pull_follows && anim.pressed_pointer) {
                     window.refresh();
                 }
             });

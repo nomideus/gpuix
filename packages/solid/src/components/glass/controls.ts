@@ -973,14 +973,16 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
   const isText = () =>
     typeof local.children === "string" || typeof local.children === "number"
   const shouldAnimate = () =>
-    isText() && (local.speed ?? 0.4) > 0 && !theme.reducedMotion
+    // Off by default: GPUI redraws the whole window for each step of the flow,
+    // so every glass on screen pays for it.
+    isText() && (local.speed ?? 0) > 0 && !theme.reducedMotion
 
   createEffect(() => {
     if (!shouldAnimate()) {
       setTick(0)
       return
     }
-    const ms = Math.max(40, Math.round(1000 / Math.max(0.1, (local.speed ?? 0.4) * 8)))
+    const ms = Math.max(40, Math.round(1000 / Math.max(0.1, (local.speed ?? 0) * 8)))
     const timer = setInterval(() => setTick((t) => (t + 1) % 32), ms)
     onCleanup(() => clearInterval(timer))
   })

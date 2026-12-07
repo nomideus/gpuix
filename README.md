@@ -68,6 +68,7 @@ Component notes and defaults:
 - **Sweeps (`sweepPage`)**: Always executes `change()` once `work` resolves (even when `reducedMotion` is enabled, no `GlassSweepHost` is mounted, another sweep is active, or `cancelGlassSweep()` cancels an in-flight gather), and skips `change()` if `work` rejects. Pass layout bounds from `onLayout` to `sweepFrom(bounds, from)` and drive interactive pull progress with `setGlassSweepPull`.
 - **Checkboxes (`Checkbox` / `GlassCheckbox`)**: Default to `defaultChecked = false` (unchecked) and ignore held repeat key events (`event.isHeld`), matching Accordion, SlideToConfirm, and Menu keyboard handling.
 - **Dialogs (`GlassDialog`)**: `dismissible` defaults to `true`; setting `dismissible={false}` blocks Escape and outside-press (emitting `onDismissAttempt`) while still letting explicit `GlassDialogClose` buttons close with reason `"close-button"`. Controlled/uncontrolled dialogs using `controller` also emit `onOpenChange(open, reason)`.
+- **Badge (`GlassBadge`)**: `speed` (default `0`) flows a text label through the badge. Each step of the flow redraws the whole window, including every glass on it, so turn it on only where the motion is worth that.
 - **Action button (`GlassActionButton`)**: Supports `resetAfter` (ms) and `resetKey` (cancelling stale pending completions when changed mid-flight), guards concurrent clicks while pending, renders floating status icons/spinners alongside expanded/merged `droplets` (without animated droplet travel), and stays keyboard-focusable (`tabIndex`) across React and Solid.
 - **Slide to confirm (`GlassSlideToConfirm`)**: Accepts `threshold` (`0.05..1`, default `0.9`) and `resetAfter` (ms, default `0`), captures drag on primary mouse-down, and drives `setGlassSweepPull`.
 - **Search (`GlassSearch`)**: Renders `role="combobox"` with `aria-expanded`, wraps result popups with `occlude` and `role="listbox"`, and uses keyboard-accessible buttons for clear, chip, and layer pill controls.
@@ -4537,6 +4538,11 @@ const events = renderer.drainNativeEvents()
 renderer.captureScreenshot('/tmp/test.png')
 const text = renderer.getAllText()
 ```
+
+`flush()` builds and lays out the tree but does not render it on the GPU.
+`renderFrames(count)` renders the current frame `count` times, reads each one
+back without encoding a PNG, and returns the mean milliseconds per frame, for
+GPU frame-cost tests such as `examples/liquid-glass.perf.test.tsx`.
 
 ### Testing native elements
 
