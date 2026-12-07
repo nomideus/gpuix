@@ -353,13 +353,13 @@ function App() {
 
             <GlassTabPanel value="materials">
               <div style={{ display: "flex", flexDirection: "row", gap: 16 }}>
-                <GlassCard material="clear" elevation="medium" style={{ flexGrow: 1 }}>
+                <GlassCard material="clear" elevation="medium" style={{ flexGrow: 1, flexBasis: 0, minWidth: 0 }}>
                   <GlassCardTitle>Clear Material</GlassCardTitle>
                   <GlassCardDescription>
                     Refracts and magnifies live backdrop stripes with surrounding mirror bounce.
                   </GlassCardDescription>
                 </GlassCard>
-                <GlassCard material="tinted" elevation="low" style={{ flexGrow: 1 }}>
+                <GlassCard material="tinted" elevation="low" style={{ flexGrow: 1, flexBasis: 0, minWidth: 0 }}>
                   <GlassCardTitle>Tinted Material</GlassCardTitle>
                   <GlassCardDescription>
                     Foreground surface mix tuned for legible controls over busy backgrounds.

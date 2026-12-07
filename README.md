@@ -23,7 +23,8 @@ React and Solid export `GlassLayer`, `GlassButton`, `GlassCard`, `GlassTabs`,
 `@gpuix/react/glass` and `@gpuix/solid/glass`, respectively. Tokens, optical
 defaults and keyboard navigation calculations are shared in `@gpuix/native/glass`.
 `GlassProvider` selects light/dark tokens. Run `examples/liquid-glass.tsx` for the
-React showcase. Both adapters honor cancelled button keys, tab focus movement,
+React showcase, or `cd examples/solid && bun --hot liquid-glass.tsx` for the same
+screen in Solid. Both adapters honor cancelled button keys, tab focus movement,
 and primary-button-only slider dragging.
 
 ```tsx
