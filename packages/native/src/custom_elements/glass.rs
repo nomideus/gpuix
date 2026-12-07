@@ -110,7 +110,7 @@ pub fn pressed_lens(press: f32, swell: f32) -> (f32, f32) {
 
 // ── Per-frame neighbor cohesion registry ─────────────────────────────
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GlassPaintedEntry {
     pub id: u64,
     pub group: String,
@@ -126,20 +126,28 @@ pub struct GlassRegistryState {
     pub curr_frame: Vec<GlassPaintedEntry>,
 }
 
-pub type SharedGlassRegistry = Rc<RefCell<GlassRegistryState>>;
-
-/// Zero-size marker painted at the start of every frame so `<glass>` elements
-/// can consult all sibling bounds recorded in the previous frame (and earlier
-/// siblings in the current frame) without accumulating dead entries.
-pub fn glass_frame_reset(registry: SharedGlassRegistry) -> gpui::AnyElement {
-    GlassFrameResetElement { registry }.into_any_element()
+impl GlassRegistryState {
+    fn finish_frame(&mut self) -> bool {
+        let changed = self.prev_frame != self.curr_frame;
+        std::mem::swap(&mut self.prev_frame, &mut self.curr_frame);
+        self.curr_frame.clear();
+        changed
+    }
 }
 
-struct GlassFrameResetElement {
+pub type SharedGlassRegistry = Rc<RefCell<GlassRegistryState>>;
+
+/// End-of-frame marker: removed or reshaped neighbours require a correction frame,
+/// even when the surviving lenses did not move or animate.
+pub fn glass_frame_finish(registry: SharedGlassRegistry) -> gpui::AnyElement {
+    GlassFrameFinishElement { registry }.into_any_element()
+}
+
+struct GlassFrameFinishElement {
     registry: SharedGlassRegistry,
 }
 
-impl IntoElement for GlassFrameResetElement {
+impl IntoElement for GlassFrameFinishElement {
     type Element = Self;
 
     fn into_element(self) -> Self::Element {
@@ -147,7 +155,7 @@ impl IntoElement for GlassFrameResetElement {
     }
 }
 
-impl gpui::Element for GlassFrameResetElement {
+impl gpui::Element for GlassFrameFinishElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -192,12 +200,12 @@ impl gpui::Element for GlassFrameResetElement {
         _bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut gpui::App,
     ) {
-        let mut state = self.registry.borrow_mut();
-        let next_prev = std::mem::take(&mut state.curr_frame);
-        state.prev_frame = next_prev;
+        if self.registry.borrow_mut().finish_frame() {
+            window.request_animation_frame();
+        }
     }
 }
 
@@ -609,7 +617,7 @@ impl GlassConfig {
 }
 
 fn opt_f32(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|v| v.is_finite()).map(|v| v as f32)
+    value.as_f64().map(|v| v as f32).filter(|v| v.is_finite())
 }
 
 fn val_f32(value: &serde_json::Value, fallback: f32) -> f32 {
@@ -838,7 +846,7 @@ fn build_liquid_glass_primitive(
         _ => 37.0,
     };
     let refract = config.refract.unwrap_or(default_refract);
-    let frost_blur_css = config.blur.unwrap_or_else(|| match config.bend_mode {
+    let frost_blur_css = config.blur.unwrap_or(match config.bend_mode {
         GlassBendMode::Radial => 18.0,
         _ => 0.0,
     });
@@ -1110,6 +1118,18 @@ impl gpui::Element for LiquidGlassElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
+        // The lens paints before the styled child and must honor its visibility.
+        if bounds.size.width <= gpui::px(0.0)
+            || bounds.size.height <= gpui::px(0.0)
+            || self
+                .style
+                .as_ref()
+                .and_then(|style| style.visibility.as_deref())
+                == Some("hidden")
+        {
+            self.child.paint(window, cx);
+            return;
+        }
         let now = self.now;
         let (moving, primitive) = {
             let mut anim = self.anim_state.borrow_mut();
@@ -1157,8 +1177,8 @@ impl gpui::Element for LiquidGlassElement {
             });
 
             let anim_up = self.anim_state.clone();
-            window.on_mouse_event(move |_event: &MouseUpEvent, phase, window, _cx| {
-                if phase != DispatchPhase::Capture {
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _cx| {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                     return;
                 }
                 let mut anim = anim_up.borrow_mut();
@@ -1528,6 +1548,54 @@ impl CustomElementFactory for GlassFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cohesion_changes_request_one_correction_frame() {
+        let mut state = GlassRegistryState::default();
+        let mut entry = GlassPaintedEntry {
+            id: 1,
+            group: "tabs".into(),
+            body_bounds_css: Bounds::new(
+                gpui::point(gpui::px(20.0), gpui::px(30.0)),
+                gpui::size(gpui::px(80.0), gpui::px(40.0)),
+            ),
+            corner_radius_css: 10.0,
+            field_radius_css: 12.0,
+            bevel: 8.0,
+        };
+        for change in 0..5 {
+            match change {
+                1 => entry.corner_radius_css = 14.0,
+                2 => entry.field_radius_css = 16.0,
+                3 => entry.bevel = 11.0,
+                4 => entry.group = "other".into(),
+                _ => {}
+            }
+            state.curr_frame.push(entry.clone());
+            assert!(
+                state.finish_frame(),
+                "change {change} must invalidate neighbours"
+            );
+            state.curr_frame.push(entry.clone());
+            assert!(
+                !state.finish_frame(),
+                "stable geometry must stop scheduling frames"
+            );
+        }
+        assert!(state.finish_frame(), "removal must invalidate neighbours");
+        assert!(!state.finish_frame(), "empty frame must settle");
+    }
+
+    #[test]
+    fn optics_reject_numbers_outside_f32_range() {
+        let raw = HashMap::from([
+            ("refract".to_string(), serde_json::json!(1e100)),
+            ("pull".to_string(), serde_json::json!(-1e100)),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        assert_eq!(config.refract, None);
+        assert_eq!(config.pull, GlassConfig::default().pull);
+    }
 
     #[test]
     fn spring_converges_and_settles_smoothly() {

@@ -5453,10 +5453,10 @@ impl gpui::Render for GpuixView {
                     },
                 ))
                 .child(crate::automation::bounds_frame_reset())
-                .child(crate::custom_elements::glass::glass_frame_reset(
+                .child(result)
+                .child(crate::custom_elements::glass::glass_frame_finish(
                     self.glass_registry.clone(),
                 ))
-                .child(result)
                 .children(
                     self.painted_frame
                         .clone()

@@ -1,6 +1,7 @@
-import { forwardRef, useCallback } from "react"
+import { forwardRef } from "react"
 import type { ReactElement, ReactNode } from "react"
-import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import type { PublicInstance, StyleDesc } from "../../types/host.js"
+import { buttonProps } from "../button.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
@@ -51,50 +52,6 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
     const { surface } = useGlassTheme()
     const isDisabled = disabled || loading
     const sizeMetrics = SIZE_STYLES[size]
-
-    const handleClick = useCallback<NonNullable<GlassLayerProps["onClick"]>>(
-      (event) => {
-        if (isDisabled) return
-        onClick?.(event)
-      },
-      [isDisabled, onClick]
-    )
-
-    const activate = useCallback(
-      (event: KeyEvent) => {
-        onClick?.({
-          elementId: event.elementId ?? 0,
-          eventType: "click",
-          x: 0,
-          y: 0,
-          button: 0,
-          clickCount: 1,
-          modifiers: event.modifiers,
-          isRightClick: false,
-        })
-      },
-      [onClick]
-    )
-
-    // Like a DOM button: Enter clicks on press, Space on release, and a held key
-    // does not repeat the click.
-    const handleKeyDown = useCallback(
-      (event: KeyEvent) => {
-        onKeyDown?.(event)
-        if (isDisabled || event.isHeld) return
-        if (event.key === "enter" || event.key === "Enter") activate(event)
-      },
-      [activate, isDisabled, onKeyDown]
-    )
-
-    const handleKeyUp = useCallback(
-      (event: KeyEvent) => {
-        onKeyUp?.(event)
-        if (isDisabled) return
-        if (event.key === "space" || event.key === " ") activate(event)
-      },
-      [activate, isDisabled, onKeyUp]
-    )
 
     const resolvedMaterial = variant === "tinted" ? "tinted" : "clear"
     const tintColor =
@@ -153,12 +110,10 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
         disabled={isDisabled}
         cohesion={cohesion}
         cohesionGroup={cohesionGroup}
+        {...buttonProps({ disabled: isDisabled, onClick, onKeyDown, onKeyUp })}
         role={role ?? "button"}
         aria-disabled={isDisabled || undefined}
         tabIndex={isDisabled ? -1 : (tabIndex ?? 0)}
-        onClick={handleClick}
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
         style={buttonStyle}
       >
         {renderedChildren}

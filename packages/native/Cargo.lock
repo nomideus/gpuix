@@ -2377,6 +2377,7 @@ dependencies = [
  "image",
  "log",
  "metal",
+ "naga",
  "objc",
  "parking_lot",
 ]
