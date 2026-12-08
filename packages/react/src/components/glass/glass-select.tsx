@@ -27,7 +27,12 @@ import type {
   SelectValueProps,
 } from "../select.js"
 import { GlassLayer } from "./glass-layer.js"
-import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
+import {
+  GLASS_OPTICS_PRESETS,
+  GLASS_RADII,
+  useGlassTempo,
+  useGlassTheme,
+} from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
 export interface GlassSelectOption {
@@ -41,6 +46,8 @@ interface GlassSelectContextValue {
   tempo: GlassTempo
   anchorWidth: number | undefined
   setAnchorWidth: (width: number) => void
+  anchorHeight: number | undefined
+  setAnchorHeight: (height: number) => void
   disabled: boolean
   options?: readonly GlassSelectOption[]
 }
@@ -71,6 +78,7 @@ export function GlassSelect({
   const resolvedTempo = useGlassTempo(tempoProp)
   const cohesionGroup = useId()
   const [anchorWidth, setAnchorWidth] = useState<number | undefined>(undefined)
+  const [anchorHeight, setAnchorHeight] = useState<number | undefined>(undefined)
 
   const mergedItems: readonly SelectItemData[] | undefined = useMemo(() => {
     if (itemsProp) return itemsProp
@@ -88,10 +96,12 @@ export function GlassSelect({
       tempo: resolvedTempo,
       anchorWidth,
       setAnchorWidth,
+      anchorHeight,
+      setAnchorHeight,
       disabled,
       options,
     }),
-    [cohesionGroup, resolvedTempo, anchorWidth, disabled, options]
+    [cohesionGroup, resolvedTempo, anchorWidth, anchorHeight, disabled, options]
   )
 
   const body =
@@ -165,8 +175,9 @@ export const GlassSelectTrigger = forwardRef<PublicInstance, GlassSelectTriggerP
         {...props}
         onLayout={(event) => {
           props.onLayout?.(event)
-          if (typeof event.width === "number" && ctx) {
-            ctx.setAnchorWidth(event.width)
+          if (ctx) {
+            if (typeof event.width === "number") ctx.setAnchorWidth(event.width)
+            if (typeof event.height === "number") ctx.setAnchorHeight(event.height)
           }
         }}
       >
@@ -175,8 +186,9 @@ export const GlassSelectTrigger = forwardRef<PublicInstance, GlassSelectTriggerP
           variant="clear"
           material="clear"
           optics={optics}
-          cohesion={12}
+          cohesion={50}
           cohesionGroup={ctx?.cohesionGroup}
+          tempo={ctx?.tempo}
           interactive={!isDisabled}
           disabled={isDisabled}
           style={{
@@ -244,14 +256,14 @@ export const GlassSelectContent = forwardRef<PublicInstance, GlassSelectContentP
       optics,
       surfaceStyle,
       style,
-      sideOffset = 8,
+      sideOffset = 12,
       children,
       ...props
     },
     ref
   ): ReactElement {
     const ctx = useContext(GlassSelectContext)
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
     return (
       <SelectContent
         ref={ref}
@@ -271,8 +283,25 @@ export const GlassSelectContent = forwardRef<PublicInstance, GlassSelectContentP
           tintAlpha={tint}
           blur={blur}
           optics={optics}
-          cohesion={12}
+          cohesion={50}
           cohesionGroup={ctx?.cohesionGroup}
+          cohesionMode="transient"
+          tempo={ctx?.tempo}
+          morphFrom={
+            reducedMotion
+              ? undefined
+              : (() => {
+                  const ah = ctx?.anchorHeight ?? 40
+                  return {
+                    mode: "stretch" as const,
+                    width: ctx?.anchorWidth ?? 200,
+                    height: ah,
+                    offsetY: -(sideOffset + ah),
+                    radius: Math.round(ah * 0.5),
+                    anchor: "top-start" as const,
+                  }
+                })()
+          }
           style={{
             display: "flex",
             flexDirection: "column",

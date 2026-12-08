@@ -11,8 +11,9 @@ import type { ReactElement, ReactNode } from "react"
 import { rankGlassSearchItems } from "@gpuix/native/glass"
 import type { GlassSearchItem, GlassSearchLayer } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
-import type { GlassProps, KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import type { GlassDroplet, GlassProps, KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
 import { buttonProps } from "../button.js"
+import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
@@ -64,7 +65,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
     },
     ref
   ): ReactElement {
-    const { surface, appearance } = useGlassTheme()
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     useGlassTempo(tempoProp)
     const cohesionGroup = `search-${useId()}`
     const [query, setQuery] = useState("")
@@ -77,6 +78,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
     const [asyncResults, setAsyncResults] = useState<Record<string, GlassSearchItem[]>>({})
     const abortRef = useRef<AbortController | null>(null)
     const [anchorWidth, setAnchorWidth] = useState(320)
+    const [pillWidths, setPillWidths] = useState<Record<string, number>>({})
 
     const targetLayers = useMemo(() => {
       if (activeLayerValue === null) return layers
@@ -192,14 +194,45 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
     )
 
     const effectiveShowLayers =
-      activeLayerValue !== null ||
-      ((focused || hovered) &&
-        query.trim().length === 0 &&
-        layers.length > 1 &&
-        (layersAfter <= 0 || showLayers))
+      query.trim().length === 0 &&
+      (activeLayerValue !== null ||
+        ((focused || hovered) &&
+          layers.length > 1 &&
+          (layersAfter <= 0 || showLayers)))
     const showPopup = query.trim().length > 0 || (focused && hits.length > 0)
     const hoverBg =
       appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+
+    const searchDroplets = useMemo<GlassDroplet[]>(() => {
+      const list: GlassDroplet[] = []
+      if (query.length > 0) {
+        list.push({
+          x: anchorWidth * 0.5 + 6 + 16,
+          y: 0,
+          radius: 16,
+          cornerRadius: 16,
+          softness: 20,
+        })
+      }
+      if (effectiveShowLayers && layers.length > 0) {
+        const maxPills = Math.min(layers.length, 4 - list.length)
+        let cursorX = 0
+        for (let i = 0; i < maxPills; i += 1) {
+          const layer = layers[i]!
+          const w = pillWidths[layer.value] ?? Math.max(64, layer.label.length * 8 + 26)
+          list.push({
+            x: cursorX + w * 0.5 - anchorWidth * 0.5,
+            y: 47,
+            width: w,
+            height: 30,
+            cornerRadius: 15,
+            softness: 22,
+          })
+          cursorX += w + 6
+        }
+      }
+      return list
+    }, [anchorWidth, effectiveShowLayers, layers, pillWidths, query.length])
 
     return (
       <div
@@ -219,6 +252,8 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             display: "flex",
             flexDirection: "row",
             alignItems: "center",
+            width: "100%",
+            minWidth: 0,
             gap: 6,
           }}
         >
@@ -228,8 +263,10 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             material={material}
             tintAlpha={tint}
             blur={blur}
-            cohesion={12}
+            cohesion={48}
             cohesionGroup={cohesionGroup}
+            droplets={searchDroplets}
+            animateBounds
             onLayout={(e) => {
               if (typeof e.width === "number") setAnchorWidth(e.width)
             }}
@@ -238,6 +275,9 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               flexDirection: "row",
               alignItems: "center",
               flexGrow: 1,
+              flexShrink: 1,
+              flexBasis: 0,
+              minWidth: 0,
               height: 48,
               gap: 8,
               paddingLeft: 16,
@@ -245,7 +285,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               borderRadius: GLASS_RADII.pill,
             }}
           >
-            <text style={{ color: surface.mutedTextColor, fontSize: 15 }}>⌕</text>
+            <text style={{ color: surface.mutedTextColor, fontSize: 15, flexShrink: 0 }}>⌕</text>
             {activeLayer ? (
               <div
                 aria-label={`Remove ${activeLayer.label} filter`}
@@ -254,17 +294,37 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 4,
-                  paddingLeft: 8,
+                  flexShrink: 0,
+                  gap: 5,
+                  paddingLeft: 10,
                   paddingRight: 8,
-                  height: 24,
+                  height: 26,
                   borderRadius: GLASS_RADII.pill,
                   backgroundColor: hoverBg,
                   cursor: "pointer",
                 }}
               >
-                <text style={{ color: surface.textColor, fontSize: 12, fontWeight: "600" }}>
-                  {activeLayer.label} ✕
+                <text
+                  style={{
+                    color: surface.textColor,
+                    fontSize: 12,
+                    fontWeight: "600",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  {activeLayer.label}
+                </text>
+                <text
+                  style={{
+                    color: surface.mutedTextColor,
+                    fontSize: 10,
+                    fontWeight: "700",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  ✕
                 </text>
               </div>
             ) : null}
@@ -302,6 +362,9 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               }}
               style={{
                 flexGrow: 1,
+                flexShrink: 1,
+                flexBasis: 0,
+                minWidth: 0,
                 height: 36,
                 backgroundColor: "transparent",
                 color: surface.textColor,
@@ -311,13 +374,10 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
           </GlassLayer>
 
           {query.length > 0 ? (
-            <GlassLayer
-              defaults={GLASS_OPTICS_PRESETS.button}
-              variant={material}
-              material={material}
-              cohesion={12}
-              cohesionGroup={cohesionGroup}
-              interactive
+            <motion.div
+              initial={reducedMotion ? false : { opacity: 0, left: -24 }}
+              animate={{ opacity: 1, left: 0 }}
+              transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.22, 1.14, 0.36, 1] }}
               aria-label="Clear search"
               {...buttonProps({
                 tabIndex: 0,
@@ -327,19 +387,22 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                 },
               })}
               style={{
+                position: "relative",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                flexShrink: 0,
                 width: 32,
                 height: 32,
                 borderRadius: GLASS_RADII.pill,
+                backgroundColor: "transparent",
                 cursor: "pointer",
               }}
             >
               <text style={{ color: surface.mutedTextColor, fontSize: 12, fontWeight: "700" }}>
                 ✕
               </text>
-            </GlassLayer>
+            </motion.div>
           ) : null}
         </div>
 
@@ -355,19 +418,23 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             {layers.map((layer) => {
               const selected = activeLayerValue === layer.value
               return (
-                <GlassLayer
+                <motion.div
                   key={layer.value}
-                  defaults={GLASS_OPTICS_PRESETS.button}
-                  variant={selected ? "tinted" : material}
-                  material={selected ? "tinted" : material}
-                  cohesion={12}
-                  cohesionGroup={cohesionGroup}
-                  interactive
+                  initial={reducedMotion ? false : { opacity: 0, top: -32 }}
+                  animate={{ opacity: 1, top: 0 }}
+                  transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.22, 1.12, 0.36, 1] }}
+                  onLayout={(e: EventPayload) => {
+                    if (typeof e.width === "number") {
+                      const w = e.width
+                      setPillWidths((prev) => (prev[layer.value] === w ? prev : { ...prev, [layer.value]: w }))
+                    }
+                  }}
                   {...buttonProps({
                     tabIndex: 0,
                     onClick: () => selectLayer(selected ? null : layer.value),
                   })}
                   style={{
+                    position: "relative",
                     display: "flex",
                     flexDirection: "row",
                     alignItems: "center",
@@ -376,6 +443,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                     paddingLeft: 12,
                     paddingRight: 12,
                     borderRadius: GLASS_RADII.pill,
+                    backgroundColor: selected ? hoverBg : "transparent",
                     cursor: "pointer",
                   }}
                 >
@@ -383,7 +451,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   <text style={{ color: surface.textColor, fontSize: 12, fontWeight: "600" }}>
                     {layer.label}
                   </text>
-                </GlassLayer>
+                </motion.div>
               )
             })}
           </div>
@@ -408,8 +476,22 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
               variant="clear"
               material="clear"
               bendMode="radial"
-              cohesion={12}
+              tintAlpha={material === "clear" ? Math.min(tint, 0.52) : tint}
+              cohesion={48}
               cohesionGroup={cohesionGroup}
+              cohesionMode="transient"
+              morphFrom={
+                reducedMotion
+                  ? undefined
+                  : {
+                      mode: "stretch",
+                      width: anchorWidth,
+                      height: 40,
+                      offsetY: -(8 + 40),
+                      radius: 20,
+                      anchor: "top-start",
+                    }
+              }
               style={{
                 display: "flex",
                 flexDirection: "column",

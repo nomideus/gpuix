@@ -12,7 +12,14 @@ import {
 import type { ReactElement, ReactNode } from "react"
 import { glassDurationMs } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
-import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
+import type {
+  GlassMorphFrom,
+  GlassProps,
+  KeyEvent,
+  Props,
+  PublicInstance,
+  StyleDesc,
+} from "../../types/host.js"
 import { useGpuix } from "../../hooks/use-gpuix.js"
 import { motion } from "../index.js"
 import {
@@ -29,6 +36,19 @@ import type { GlassTempo } from "./tokens.js"
 export type GlassPopupOpening = "stretch" | "morph" | "grow"
 export type GlassPopupOver = "center" | "edge"
 export type GlassPopupFrom = "top" | "bottom"
+
+function morphAnchorFor(
+  side: FloatingSide,
+  align: FloatingAlign
+): NonNullable<GlassMorphFrom["anchor"]> {
+  if (side === "bottom") {
+    return align === "start" ? "top-start" : align === "end" ? "top-end" : "top"
+  }
+  if (side === "top") {
+    return align === "start" ? "bottom-start" : align === "end" ? "bottom-end" : "bottom"
+  }
+  return side === "right" ? "left" : "right"
+}
 
 export interface UseGlassPopupOptions {
   open?: boolean
@@ -214,11 +234,7 @@ export const GlassPopupAnchor = forwardRef<PublicInstance, GlassPopupAnchorProps
           ref={ref}
           {...props}
           onLayout={(event: EventPayload) => {
-            if (
-              (popup.matchWidth || popup.opening === "morph") &&
-              typeof event.width === "number" &&
-              typeof event.height === "number"
-            ) {
+            if (typeof event.width === "number" && typeof event.height === "number") {
               popup.setAnchorSize(event.width, event.height)
             }
             onLayout?.(event)
@@ -288,7 +304,7 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
   ): ReactElement | null {
     const contextPopup = useContext(GlassPopupContext)
     const popup = popupProp ?? contextPopup
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
 
     // Keyed on the stable bounds ref, not the popup object: that object changes with
     // the anchor size, and native reports layout only when the surface size changes,
@@ -315,18 +331,74 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
     const align: FloatingAlign = alignProp ?? (over === "center" ? "center" : "start")
     const defaultOffset =
       opening === "morph"
-        ? over === "center" && popup.anchorHeight
+        ? popup.anchorHeight
           ? -Math.round(popup.anchorHeight)
-          : 4
+          : -40
         : opening === "stretch"
-          ? 8
-          : 6
+          ? 12
+          : 8
     const sideOffset = sideOffsetProp ?? defaultOffset
     const offset =
       side === "top" || side === "bottom"
         ? { x: alignOffset, y: 0 }
         : { x: 0, y: alignOffset }
-    const stretchCohesion = opening === "stretch" ? 12 : 0
+    const popupCohesion = opening === "stretch" ? 50 : opening === "grow" ? 36 : 0
+    const morphAnchor = morphAnchorFor(side, align)
+    const morphFrom: GlassMorphFrom | undefined = reducedMotion
+      ? undefined
+      : (() => {
+          const aw = popup.anchorWidth ?? 120
+          const ah = popup.anchorHeight ?? 40
+          const radius = Math.round(ah * 0.5)
+          if (over === "center" && opening === "morph") {
+            return {
+              mode: opening,
+              width: aw,
+              height: ah,
+              radius,
+              offsetY: 0,
+              anchor: "center" as const,
+            }
+          }
+          if (side === "top") {
+            return {
+              mode: opening,
+              width: aw,
+              height: ah,
+              radius,
+              offsetY: sideOffset + ah,
+              anchor: morphAnchor,
+            }
+          }
+          if (side === "right") {
+            return {
+              mode: opening,
+              width: aw,
+              height: ah,
+              radius,
+              offsetX: -(sideOffset + aw),
+              anchor: morphAnchor,
+            }
+          }
+          if (side === "left") {
+            return {
+              mode: opening,
+              width: aw,
+              height: ah,
+              radius,
+              offsetX: sideOffset + aw,
+              anchor: morphAnchor,
+            }
+          }
+          return {
+            mode: opening,
+            width: aw,
+            height: ah,
+            radius,
+            offsetY: -(sideOffset + ah),
+            anchor: morphAnchor,
+          }
+        })()
     const userStyle = resolveStyle(style, { opening, open: popup.open })
 
     return (
@@ -409,8 +481,11 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
               tintAlpha={tint}
               blur={blur}
               optics={optics}
-              cohesion={stretchCohesion}
-              cohesionGroup={stretchCohesion > 0 ? popup.cohesionGroup : undefined}
+              cohesion={popupCohesion}
+              cohesionGroup={popup.cohesionGroup}
+              cohesionMode={opening === "morph" ? undefined : "transient"}
+              tempo={popup.tempo}
+              morphFrom={morphFrom}
               style={{
                 display: "flex",
                 flexDirection: "column",

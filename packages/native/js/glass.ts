@@ -360,20 +360,21 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
   },
   sweep: {
     material: "clear",
-    bendMode: "radial",
-    refract: 44,
-    radial: 0.045,
-    bevel: 28,
-    blur: 14,
-    blurMix: 1,
-    frost: 0.18,
-    tintAlpha: 0.22,
-    dispersion: 0.18,
-    saturation: 1.24,
-    rim: 1.1,
-    shadowOpacity: 0.18,
-    shadowSoftness: 42,
-    shadowOffset: 24,
+    bendMode: "bezel",
+    refract: 36,
+    bevel: 24,
+    bezelDepth: 56,
+    bezelZoom: 1,
+    blur: 0,
+    blurMix: 0,
+    frost: 0,
+    tintAlpha: 0.1,
+    dispersion: 0.42,
+    saturation: 1.16,
+    rim: 1.5,
+    shadowOpacity: 0,
+    shadowSoftness: 0,
+    shadowOffset: 0,
   },
 }
 
@@ -1511,11 +1512,13 @@ export interface GlassSweepState {
   bandWidth: number
   blur: number
   refract: number
+  duration: number
 }
 
 let sweepHosts = 0
 let sweepRunId = 0
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
+let sweepChangeTimer: ReturnType<typeof setTimeout> | undefined
 let pendingSweepCommit: (() => void) | null = null
 let currentSweep: GlassSweepState = {
   phase: "idle",
@@ -1526,6 +1529,7 @@ let currentSweep: GlassSweepState = {
   bandWidth: SWEEP.bandWidth,
   blur: SWEEP.blur,
   refract: SWEEP.refract,
+  duration: SWEEP.duration,
 }
 const sweepListeners = new Set<(state: GlassSweepState) => void>()
 
@@ -1543,6 +1547,10 @@ function resetSweepIdle(): void {
   if (sweepTimer !== undefined) {
     clearTimeout(sweepTimer)
     sweepTimer = undefined
+  }
+  if (sweepChangeTimer !== undefined) {
+    clearTimeout(sweepChangeTimer)
+    sweepChangeTimer = undefined
   }
   pendingSweepCommit = null
   if (
@@ -1731,6 +1739,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
         ? [...config.colors]
         : [...DEFAULT_SWEEP_COLORS]
 
+  const totalMs = Math.max(120, config.duration)
   const runId = ++sweepRunId
   pendingSweepCommit = commitPending
   currentSweep = {
@@ -1743,6 +1752,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
     bandWidth: config.bandWidth,
     blur: config.blur,
     refract: config.refract,
+    duration: totalMs,
   }
   emitSweep()
 
@@ -1754,8 +1764,6 @@ export function sweepPage(options: GlassSweepOptions): boolean {
   Promise.all([work, minGather]).then(
     () => {
       if (runId !== sweepRunId || !hasGlassSweepHost()) return
-      const startTime = Date.now()
-      const totalMs = Math.max(120, config.duration)
       let changed = false
       let changeWait: Promise<unknown> | null = null
 
@@ -1764,38 +1772,27 @@ export function sweepPage(options: GlassSweepOptions): boolean {
         phase: "sweep",
         progress: 0,
         pullProgress: 0,
+        duration: totalMs,
       }
       emitSweep()
 
-      const tick = () => {
-        if (runId !== sweepRunId || !hasGlassSweepHost()) return
-        const elapsed = Date.now() - startTime
-        const progress = Math.min(1, elapsed / totalMs)
-
-        if (!changed && progress >= 0.35) {
-          changed = true
-          const result = invokeChange()
-          if (result && typeof (result as Promise<unknown>).then === "function") {
-            changeWait = Promise.race([
-              Promise.resolve(result).catch(() => undefined),
-              new Promise<void>((resolve) => setTimeout(resolve, 200)),
-            ])
-          }
+      const triggerChange = () => {
+        if (runId !== sweepRunId || !hasGlassSweepHost() || changed) return
+        changed = true
+        const result = invokeChange()
+        if (result && typeof (result as Promise<unknown>).then === "function") {
+          changeWait = Promise.race([
+            Promise.resolve(result).catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, 200)),
+          ])
         }
+      }
 
-        currentSweep = {
-          ...currentSweep,
-          phase: "sweep",
-          progress,
-        }
-        emitSweep()
-
-        if (progress < 1) {
-          sweepTimer = setTimeout(tick, 16)
-          return
-        }
-
-        const finish = () => {
+      const finish = () => {
+        if (runId !== sweepRunId) return
+        sweepTimer = undefined
+        if (!changed) triggerChange()
+        const complete = () => {
           if (runId !== sweepRunId) return
           if (pendingSweepCommit === commitPending) {
             pendingSweepCommit = null
@@ -1808,15 +1805,15 @@ export function sweepPage(options: GlassSweepOptions): boolean {
           }
           emitSweep()
         }
-
         if (changeWait) {
-          void changeWait.then(finish, finish)
+          void changeWait.then(complete, complete)
         } else {
-          finish()
+          complete()
         }
       }
 
-      sweepTimer = setTimeout(tick, 16)
+      sweepChangeTimer = setTimeout(triggerChange, Math.max(16, Math.round(totalMs * 0.32)))
+      sweepTimer = setTimeout(finish, totalMs)
     },
     () => {
       workFailed = true

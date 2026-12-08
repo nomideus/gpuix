@@ -39,6 +39,7 @@ import type { HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
 import { jsx } from "../../jsx-runtime.js"
 import { buttonProps } from "../button.js"
+import { motion } from "../motion.js"
 import {
   renderFor,
   SolidShow,
@@ -69,7 +70,7 @@ export interface GlassActionSweep {
 }
 
 export interface GlassActionButtonProps
-  extends Omit<GlassLayerProps, "variant" | "children"> {
+  extends Omit<GlassLayerProps, "variant" | "children" | "sweep"> {
   onAction: () => unknown
   onActionError?: (error: unknown) => void
   pendingLabel?: JSX.Element
@@ -120,6 +121,7 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   ])
   const theme = useGlassTheme()
   const [state, setState] = createSignal<GlassActionState>("idle")
+  const [successCount, setSuccessCount] = createSignal(0)
   const [width, setWidth] = createSignal(160)
   const [bounds, setBounds] = createSignal<{ x: number; y: number; width: number; height: number }>()
   let resetTimer: ReturnType<typeof setTimeout> | undefined
@@ -168,6 +170,7 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
       if (!alive || myRun !== runId) return
       pending = false
       setState("success")
+      setSuccessCount((c) => c + 1)
       const after = local.resetAfter ?? 0
       if (after > 0) {
         resetTimer = setTimeout(() => {
@@ -232,16 +235,11 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   }
 
   return jsx("div", {
-    get style(): StyleDesc {
-      const m = metrics()
-      return {
-        position: "relative",
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingRight: merged() ? 0 : m.dropletRadius * 2 + 16,
-      }
+    style: {
+      position: "relative",
+      display: "flex",
+      flexDirection: "row",
+      alignItems: "center",
     },
     get children() {
       return [
@@ -261,10 +259,12 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
               return rest.surfaceColor ?? (mat() === "tinted" ? accent() : undefined)
             },
             get optics() { return local.optics },
+            animateBounds: true,
+            get pulse() { return successCount() },
             get droplets(): GlassDroplet[] | undefined {
               if (merged()) return undefined
               const r = metrics().dropletRadius
-              return [{ x: width() * 0.5 + r + 8, y: 0, radius: r, softness: 14 }]
+              return [{ x: width() * 0.5 + r + 8, y: 0, radius: r, softness: 36 }]
             },
             get interactive() { return !local.disabled && state() !== "pending" },
             get disabled() { return Boolean(local.disabled) },
@@ -321,38 +321,57 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
             },
           }) as GlassLayerProps
         ),
-        createComponent(SolidShow, {
-          get when() { return !merged() },
+        createComponent(motion.div, {
+          initial: false,
+          get animate() {
+            return { width: merged() ? 0 : metrics().dropletRadius * 2 + 8 }
+          },
+          get transition() {
+            return { duration: theme.reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] }
+          },
+          style: {
+            height: 1,
+            flexShrink: 0,
+            pointerEvents: "none",
+          },
+        }),
+        createComponent(motion.div, {
+          initial: false,
+          get animate() {
+            return {
+              left: merged() ? Math.max(8, width() - metrics().dropletRadius * 2 - 4) : width() + 8,
+              opacity: merged() ? 0 : 1,
+            }
+          },
+          get transition() {
+            return { duration: theme.reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] }
+          },
+          get style(): StyleDesc {
+            const mm = metrics()
+            return {
+              position: "absolute",
+              left: width() + 8,
+              top: Math.round((mm.height - mm.dropletRadius * 2) * 0.5),
+              width: mm.dropletRadius * 2,
+              height: mm.dropletRadius * 2,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              pointerEvents: "none",
+            }
+          },
           get children() {
             const m = metrics()
-            return jsx("div", {
-              get style(): StyleDesc {
-                const mm = metrics()
-                return {
-                  position: "absolute",
-                  left: width() + 8,
-                  top: Math.round((mm.height - mm.dropletRadius * 2) * 0.5),
-                  width: mm.dropletRadius * 2,
-                  height: mm.dropletRadius * 2,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  pointerEvents: "none",
-                }
-              },
-              get children() {
-                if (local.icon !== undefined) {
-                  return textOr(local.icon, () => ({
-                    color: textColor(),
-                    fontSize: metrics().fontSize,
-                    fontWeight: "700",
-                  }))
-                }
-                return jsx("text", {
-                  get style() { return { color: textColor(), fontSize: m.fontSize, fontWeight: "700" } },
-                  children: "→",
-                })
-              },
+            if (local.icon !== undefined) {
+              return textOr(local.icon, () => ({
+                color: textColor(),
+                fontSize: metrics().fontSize,
+                fontWeight: "700",
+              }))
+            }
+            return jsx("text", {
+              get style() { return { color: textColor(), fontSize: m.fontSize, fontWeight: "700" } },
+              children: "→",
             })
           },
         }),
@@ -401,6 +420,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
   const [pendingItemValue, setPendingItemValue] = createSignal<string | null>(null)
   const [asyncResults, setAsyncResults] = createSignal<Record<string, GlassSearchItem[]>>({})
   const [anchorWidth, setAnchorWidth] = createSignal(320)
+  const [pillWidths, setPillWidths] = createSignal<Record<string, number>>({})
   let abort: AbortController | null = null
 
   const targetLayers = createMemo(() => {
@@ -409,12 +429,16 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
   })
 
   createEffect(() => {
+    if (query().trim().length > 0) {
+      setShowLayers(false)
+      return
+    }
     const active = activeLayerValue()
     if (active !== null) {
       setShowLayers(true)
       return
     }
-    if (!(focused() || hovered()) || query().trim().length > 0 || props.layers.length <= 1) {
+    if (!(focused() || hovered()) || props.layers.length <= 1) {
       setShowLayers(false)
       return
     }
@@ -512,6 +536,39 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
     },
   })
 
+  const searchDroplets = createMemo<GlassDroplet[]>(() => {
+    const aw = anchorWidth()
+    const list: GlassDroplet[] = []
+    if (query().length > 0) {
+      list.push({
+        x: aw * 0.5 + 6 + 16,
+        y: 0,
+        radius: 16,
+        cornerRadius: 16,
+        softness: 20,
+      })
+    }
+    if (showLayers() && props.layers.length > 0) {
+      const pw = pillWidths()
+      const maxPills = Math.min(props.layers.length, 4 - list.length)
+      let cursorX = 0
+      for (let i = 0; i < maxPills; i += 1) {
+        const layer = props.layers[i]!
+        const w = pw[layer.value] ?? Math.max(64, layer.label.length * 8 + 26)
+        list.push({
+          x: cursorX + w * 0.5 - aw * 0.5,
+          y: 47,
+          width: w,
+          height: 30,
+          cornerRadius: 15,
+          softness: 22,
+        })
+        cursorX += w + 6
+      }
+    }
+    return list
+  })
+
   return jsx("div", {
     onMouseEnter: () => setHovered(true),
     onMouseLeave: () => setHovered(false),
@@ -528,7 +585,14 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
     get children() {
       return [
         jsx("div", {
-          style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 6 },
+          style: {
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "center",
+            width: "100%",
+            minWidth: 0,
+            gap: 6,
+          },
           get children() {
             return [
               createComponent(GlassLayer, {
@@ -537,8 +601,10 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                 get material() { return mat() },
                 get tintAlpha() { return props.tint ?? 0.74 },
                 get blur() { return props.blur ?? 3.5 },
-                cohesion: 12,
+                cohesion: 48,
                 cohesionGroup,
+                get droplets() { return searchDroplets() },
+                animateBounds: true,
                 onLayout(e: EventPayload & { width?: number }) {
                   if (typeof e.width === "number") setAnchorWidth(e.width)
                 },
@@ -547,6 +613,9 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                   flexDirection: "row",
                   alignItems: "center",
                   flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 0,
+                  minWidth: 0,
                   height: 48,
                   gap: 8,
                   paddingLeft: 16,
@@ -556,7 +625,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                 get children() {
                   return [
                     jsx("text", {
-                      get style() { return { color: theme.surface.mutedTextColor, fontSize: 15 } },
+                      get style() { return { color: theme.surface.mutedTextColor, fontSize: 15, flexShrink: 0 } },
                       children: "⌕",
                     }),
                     createComponent(SolidShow, {
@@ -571,20 +640,43 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                                 display: "flex",
                                 flexDirection: "row",
                                 alignItems: "center",
-                                gap: 4,
-                                paddingLeft: 8,
+                                flexShrink: 0,
+                                gap: 5,
+                                paddingLeft: 10,
                                 paddingRight: 8,
-                                height: 24,
+                                height: 26,
                                 borderRadius: GLASS_RADII.pill,
                                 backgroundColor: hoverBg(),
                                 cursor: "pointer",
                               }
                             },
                             get children() {
-                              return jsx("text", {
-                                get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
-                                get children() { return `${activeLayer()!.label} ✕` },
-                              })
+                              return [
+                                jsx("text", {
+                                  get style() {
+                                    return {
+                                      color: theme.surface.textColor,
+                                      fontSize: 12,
+                                      fontWeight: "600",
+                                      whiteSpace: "nowrap",
+                                      flexShrink: 0,
+                                    }
+                                  },
+                                  get children() { return activeLayer()!.label },
+                                }),
+                                jsx("text", {
+                                  get style() {
+                                    return {
+                                      color: theme.surface.mutedTextColor,
+                                      fontSize: 10,
+                                      fontWeight: "700",
+                                      whiteSpace: "nowrap",
+                                      flexShrink: 0,
+                                    }
+                                  },
+                                  children: "✕",
+                                }),
+                              ]
                             },
                           }) as Record<string, unknown>
                         )
@@ -627,6 +719,9 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                       get style(): StyleDesc {
                         return {
                           flexGrow: 1,
+                          flexShrink: 1,
+                          flexBasis: 0,
+                          minWidth: 0,
                           height: 36,
                           backgroundColor: "transparent",
                           color: theme.surface.textColor,
@@ -641,34 +736,36 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                 get when() { return query().length > 0 },
                 get children() {
                   return createComponent(
-                    GlassLayer,
-                    mergeProps(
-                      { defaults: GLASS_OPTICS_PRESETS.button },
-                      clearButton,
-                      {
-                        get variant() { return mat() },
-                        get material() { return mat() },
-                        cohesion: 12,
-                        cohesionGroup,
-                        interactive: true,
-                        "aria-label": "Clear search",
-                        style: {
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          width: 32,
-                          height: 32,
-                          borderRadius: GLASS_RADII.pill,
-                          cursor: "pointer",
-                        },
-                        get children() {
-                          return jsx("text", {
-                            get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
-                            children: "✕",
-                          })
-                        },
-                      }
-                    ) as GlassLayerProps
+                    motion.div,
+                    mergeProps(clearButton as Partial<Parameters<typeof motion.div>[0]>, {
+                      get initial() { return theme.reducedMotion ? false : { opacity: 0, left: -24 } },
+                      animate: { opacity: 1, left: 0 },
+                      get transition() {
+                        return {
+                          duration: theme.reducedMotion ? 0 : 0.28,
+                          ease: [0.22, 1.14, 0.36, 1] as [number, number, number, number],
+                        }
+                      },
+                      "aria-label": "Clear search",
+                      style: {
+                        position: "relative",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        width: 32,
+                        height: 32,
+                        borderRadius: GLASS_RADII.pill,
+                        backgroundColor: "transparent",
+                        cursor: "pointer",
+                      } as StyleDesc,
+                      get children(): JSX.Element {
+                        return jsx("text", {
+                          get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
+                          children: "✕",
+                        })
+                      },
+                    })
                   )
                 },
               }),
@@ -690,17 +787,25 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                       onClick: () => selectLayer(selected() ? null : layer.value),
                     })
                     return createComponent(
-                      GlassLayer,
-                      mergeProps(
-                        { defaults: GLASS_OPTICS_PRESETS.button },
-                        pillBehavior,
-                        {
-                          get variant() { return selected() ? "tinted" : mat() },
-                          get material() { return selected() ? "tinted" : mat() },
-                          cohesion: 12,
-                          cohesionGroup,
-                          interactive: true,
-                          style: {
+                      motion.div,
+                      mergeProps(pillBehavior as Partial<Parameters<typeof motion.div>[0]>, {
+                        get initial() { return theme.reducedMotion ? false : { opacity: 0, top: -32 } },
+                        animate: { opacity: 1, top: 0 },
+                        get transition() {
+                          return {
+                            duration: theme.reducedMotion ? 0 : 0.3,
+                            ease: [0.22, 1.12, 0.36, 1] as [number, number, number, number],
+                          }
+                        },
+                        onLayout(e: EventPayload & { width?: number }) {
+                          if (typeof e.width === "number") {
+                            const w = e.width
+                            setPillWidths((prev) => (prev[layer.value] === w ? prev : { ...prev, [layer.value]: w }))
+                          }
+                        },
+                        get style(): StyleDesc {
+                          return {
+                            position: "relative",
                             display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
@@ -709,19 +814,20 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                             paddingLeft: 12,
                             paddingRight: 12,
                             borderRadius: GLASS_RADII.pill,
+                            backgroundColor: selected() ? hoverBg() : "transparent",
                             cursor: "pointer",
-                          },
-                          get children() {
-                            return [
-                              layer.icon,
-                              jsx("text", {
-                                get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
-                                children: layer.label,
-                              }),
-                            ] as unknown as JSX.Element
-                          },
-                        }
-                      ) as GlassLayerProps
+                          }
+                        },
+                        get children(): JSX.Element {
+                          return [
+                            layer.icon,
+                            jsx("text", {
+                              get style() { return { color: theme.surface.textColor, fontSize: 12, fontWeight: "600" } },
+                              children: layer.label,
+                            }),
+                          ] as unknown as JSX.Element
+                        },
+                      })
                     )
                   },
                 })
@@ -748,10 +854,27 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                   variant: "clear",
                   material: "clear",
                   bendMode: "radial",
+                  get tintAlpha() {
+                    const t = props.tint ?? 0.74
+                    return mat() === "clear" ? Math.min(t, 0.52) : t
+                  },
                   role: "listbox",
                   get "aria-label"() { return props.label ?? "Search results" },
-                  cohesion: 12,
+                  cohesion: 48,
                   cohesionGroup,
+                  cohesionMode: "transient",
+                  get morphFrom() {
+                    return theme.reducedMotion
+                      ? undefined
+                      : {
+                          mode: "stretch" as const,
+                          width: anchorWidth(),
+                          height: 40,
+                          offsetY: -(8 + 40),
+                          radius: 20,
+                          anchor: "top-start" as const,
+                        }
+                  },
                   get style(): StyleDesc {
                     return {
                       display: "flex",
@@ -1371,6 +1494,7 @@ export function GlassAccordionItem(props: HostProps & { value: string; disabled?
           get tintAlpha() { return acc.tint() },
           get blur() { return acc.blur() },
           get optics() { return acc.optics() },
+          animateBounds: true,
           get disabled() { return disabled() },
           get style(): StyleDesc {
             const tiles = acc.variant() === "tiles"
@@ -1488,10 +1612,29 @@ export function GlassAccordionContent(props: HostProps & { keepMounted?: boolean
             }
           },
           get children() {
-            return textOr(local.children, () => ({
-              color: theme.surface.mutedTextColor,
-              fontSize: 14,
-            }))
+            return createComponent(motion.div, {
+              get initial() { return theme.reducedMotion ? false : { opacity: 0, top: 10 } },
+              get animate() { return { opacity: item.isOpen() ? 1 : 0, top: item.isOpen() ? 0 : 10 } },
+              get transition() {
+                return {
+                  duration: theme.reducedMotion ? 0 : 0.24,
+                  delay: theme.reducedMotion ? 0 : 0.04,
+                  ease: [0.22, 1.14, 0.36, 1] as [number, number, number, number],
+                }
+              },
+              style: {
+                position: "relative",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              },
+              get children() {
+                return textOr(local.children, () => ({
+                  color: theme.surface.mutedTextColor,
+                  fontSize: 14,
+                }))
+              },
+            })
           },
         }) as Record<string, unknown>
       )

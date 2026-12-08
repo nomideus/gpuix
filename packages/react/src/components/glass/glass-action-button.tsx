@@ -10,6 +10,7 @@ import { sweepFrom, sweepPage } from "@gpuix/native/glass"
 import type { GlassSweepFrom } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassDroplet, PublicInstance, StyleDesc } from "../../types/host.js"
+import { motion } from "../index.js"
 import { buttonProps } from "../button.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
@@ -24,7 +25,7 @@ export interface GlassActionSweep {
 }
 
 export interface GlassActionButtonProps
-  extends Omit<GlassLayerProps, "variant" | "children"> {
+  extends Omit<GlassLayerProps, "variant" | "children" | "sweep"> {
   onAction: () => unknown
   onActionError?: (error: unknown) => void
   pendingLabel?: ReactNode
@@ -80,6 +81,7 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
   ): ReactElement {
     const { surface, reducedMotion } = useGlassTheme()
     const [state, setState] = useState<GlassActionState>("idle")
+    const [successCount, setSuccessCount] = useState(0)
     const [width, setWidth] = useState(160)
     const [bounds, setBounds] = useState<{
       x: number
@@ -137,6 +139,7 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           if (!mountedRef.current || runId !== runIdRef.current) return
           pendingRef.current = false
           setState("success")
+          setSuccessCount((c) => c + 1)
           if (resetAfter > 0) {
             resetTimerRef.current = setTimeout(() => {
               if (mountedRef.current && runId === runIdRef.current) setState("idle")
@@ -191,7 +194,7 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
             x: dropletOffsetX,
             y: 0,
             radius: r,
-            softness: 14,
+            softness: 36,
           },
         ]
 
@@ -279,8 +282,6 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
-          gap,
-          paddingRight: merged ? 0 : r * 2 + gap + 8,
         }}
       >
         <GlassLayer
@@ -293,6 +294,8 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           tintAlpha={tintAlpha}
           surfaceColor={rest.surfaceColor ?? (isTinted ? tintColor : undefined)}
           droplets={droplets}
+          animateBounds
+          pulse={successCount}
           interactive={!disabled && state !== "pending"}
           disabled={disabled}
           onLayout={handleLayout}
@@ -315,29 +318,44 @@ export const GlassActionButton = forwardRef<PublicInstance, GlassActionButtonPro
           ) : null}
         </GlassLayer>
 
-        {!merged ? (
-          <div
-            style={{
-              position: "absolute",
-              left: width + gap,
-              top: Math.round((metrics.height - r * 2) * 0.5),
-              width: r * 2,
-              height: r * 2,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              pointerEvents: "none",
-            }}
-          >
-            {icon !== undefined ? (
-              wrap(icon)
-            ) : (
-              <text style={{ color: textColor, fontSize: metrics.fontSize, fontWeight: "700" }}>
-                →
-              </text>
-            )}
-          </div>
-        ) : null}
+        <motion.div
+          initial={false}
+          animate={{ width: merged ? 0 : r * 2 + gap }}
+          transition={{ duration: reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] }}
+          style={{
+            height: 1,
+            flexShrink: 0,
+            pointerEvents: "none",
+          }}
+        />
+
+        <motion.div
+          initial={false}
+          animate={{
+            left: merged ? Math.max(8, width - r * 2 - 4) : width + gap,
+            opacity: merged ? 0 : 1,
+          }}
+          transition={{ duration: reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] }}
+          style={{
+            position: "absolute",
+            left: width + gap,
+            top: Math.round((metrics.height - r * 2) * 0.5),
+            width: r * 2,
+            height: r * 2,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            pointerEvents: "none",
+          }}
+        >
+          {icon !== undefined ? (
+            wrap(icon)
+          ) : (
+            <text style={{ color: textColor, fontSize: metrics.fontSize, fontWeight: "700" }}>
+              →
+            </text>
+          )}
+        </motion.div>
       </div>
     )
   }

@@ -738,6 +738,35 @@ export interface GlassDroplet {
   bevel?: number
 }
 
+export interface GlassSweepAnim {
+  from: "center" | "top" | "bottom" | "left" | "right"
+  durationMs: number
+  atX?: number
+  atY?: number
+  bandWidth?: number
+}
+
+export interface GlassMorphFrom {
+  mode?: "stretch" | "morph" | "grow"
+  width?: number
+  height?: number
+  scaleX?: number
+  scaleY?: number
+  offsetX?: number
+  offsetY?: number
+  radius?: number
+  anchor?:
+    | "center"
+    | "top"
+    | "top-start"
+    | "top-end"
+    | "bottom"
+    | "bottom-start"
+    | "bottom-end"
+    | "left"
+    | "right"
+}
+
 export interface GlassProps extends HostProps, GlassOptics {
   material?: GlassMaterial
   bendMode?: GlassBendMode
@@ -748,6 +777,10 @@ export interface GlassProps extends HostProps, GlassOptics {
   reducedTransparency?: boolean
   /** Local layout target in logical pixels. Enables spring travel and speed-dependent optics. */
   motionPosition?: { x: number; y: number }
+  /** Initial anchor geometry in logical pixels to spring-morph into final bounds on mount. */
+  morphFrom?: GlassMorphFrom
+  /** Animation tempo preset propagated from `GlassProvider` (`default` | `quick`). */
+  tempo?: "default" | "quick"
   interactive?: boolean
   pressScale?: number
   pressGlow?: number
@@ -755,6 +788,14 @@ export interface GlassProps extends HostProps, GlassOptics {
   pull?: number
   cohesion?: number
   cohesionGroup?: string
+  /** Whether sibling cohesion stays active while settled (`static`, default) or snaps off (`transient`). */
+  cohesionMode?: "static" | "transient"
+  /** Smoothly animate layout size/corner changes (e.g. Accordion, ActionButton) at 120Hz. */
+  animateBounds?: boolean
+  /** Incrementing numeric trigger that gives the glass a brief liquid swell impulse. */
+  pulse?: number
+  /** Native 120Hz optical sweep animation config for GlassSweepHost. */
+  sweep?: GlassSweepAnim
   droplets?: GlassDroplet[]
   pressed?: boolean
   hovered?: boolean

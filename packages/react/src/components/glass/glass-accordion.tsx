@@ -18,6 +18,7 @@ import type { AccordionController } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
 import { useGpuix } from "../../hooks/use-gpuix.js"
+import { motion } from "../index.js"
 import { useControllableState } from "../floating.js"
 import { GlassButton } from "./glass-button.js"
 import { GlassLayer } from "./glass-layer.js"
@@ -291,6 +292,7 @@ export const GlassAccordionItem = forwardRef<PublicInstance, GlassAccordionItemP
           tintAlpha={acc.tint}
           blur={acc.blur}
           optics={acc.optics}
+          animateBounds
           disabled={disabled}
           {...props}
           style={{
@@ -391,7 +393,7 @@ export const GlassAccordionContent = forwardRef<PublicInstance, GlassAccordionCo
   ): ReactElement | null {
     const acc = useAccordion("GlassAccordionContent")
     const item = useAccordionItem("GlassAccordionContent")
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
     const keep = itemKeepMounted ?? acc.keepMounted
 
     if (!item.isOpen && !keep) return null
@@ -410,13 +412,29 @@ export const GlassAccordionContent = forwardRef<PublicInstance, GlassAccordionCo
           ...style,
         }}
       >
-        {typeof children === "string" || typeof children === "number" ? (
-          <text style={{ color: surface.mutedTextColor, fontSize: 14 }}>
-            {String(children)}
-          </text>
-        ) : (
-          children
-        )}
+        <motion.div
+          initial={reducedMotion ? false : { opacity: 0, top: 10 }}
+          animate={{ opacity: item.isOpen ? 1 : 0, top: item.isOpen ? 0 : 10 }}
+          transition={{
+            duration: reducedMotion ? 0 : 0.24,
+            delay: reducedMotion ? 0 : 0.04,
+            ease: [0.22, 1.14, 0.36, 1],
+          }}
+          style={{
+            position: "relative",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          {typeof children === "string" || typeof children === "number" ? (
+            <text style={{ color: surface.mutedTextColor, fontSize: 14 }}>
+              {String(children)}
+            </text>
+          ) : (
+            children
+          )}
+        </motion.div>
       </div>
     )
   }

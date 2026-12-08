@@ -2,7 +2,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useId,
   useRef,
   useState,
 } from "react"
@@ -102,7 +101,6 @@ export function GlassToaster({
 }: GlassToasterProps): ReactElement | null {
   const store = customToaster ?? toast
   const { surface } = useGlassTheme()
-  const toastGroup = useId()
   const [records, setRecords] = useState<ToastRecord[]>(() => store.getToasts())
   const [isExpanded, setIsExpanded] = useState(forcedExpanded)
   // This toaster's own hover pause; it releases only that, never another toaster's.
@@ -231,8 +229,7 @@ export function GlassToaster({
                   tint={tint}
                   blur={blur}
                   optics={optics}
-                  cohesion={gathered && visible.length > 1 ? 10 : 0}
-                  cohesionGroup={gathered && visible.length > 1 ? toastGroup : undefined}
+                  cohesion={0}
                 />
               )}
             </ToastItemContext.Provider>
@@ -264,7 +261,7 @@ export function GlassToast({
   style,
   children,
 }: GlassToastProps): ReactElement | null {
-  const { surface } = useGlassTheme()
+  const { surface, reducedMotion } = useGlassTheme()
   const ctx = useContext(ToastItemContext)
   if (!ctx) return null
   const { record, toaster } = ctx
@@ -282,6 +279,18 @@ export function GlassToast({
       optics={optics}
       cohesion={cohesion}
       cohesionGroup={cohesionGroup}
+      morphFrom={
+        reducedMotion
+          ? undefined
+          : {
+              mode: "morph",
+              scaleX: 0.88,
+              scaleY: 0.84,
+              offsetY: -18,
+              radius: GLASS_RADII.toast,
+              anchor: "center",
+            }
+      }
       role={role}
       style={{
         display: "flex",

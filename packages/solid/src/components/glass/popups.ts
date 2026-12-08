@@ -22,7 +22,13 @@ import {
   isGlassActivateKey,
 } from "@gpuix/native/glass"
 import type { GlassMenuNavEntry, GlassTempo } from "@gpuix/native/glass"
-import type { GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
+import type {
+  GlassMorphFrom,
+  GlassProps,
+  HostProps,
+  KeyEvent,
+  StyleDesc,
+} from "@gpuix/native/host"
 import type { HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
 import { jsx } from "../../jsx-runtime.js"
@@ -58,6 +64,7 @@ import {
   GLASS_RADII,
   GlassButton,
   GlassLayer,
+  GlassPopupGroupContext,
   type GlassButtonProps,
   textOr,
   useGlassTempo,
@@ -75,6 +82,19 @@ type MaybeAccessor<T> = T | (() => T)
 
 function readOption<T>(value: MaybeAccessor<T>): T {
   return typeof value === "function" ? (value as () => T)() : value
+}
+
+function morphAnchorFor(
+  side: FloatingSide,
+  align: FloatingAlign
+): NonNullable<GlassMorphFrom["anchor"]> {
+  if (side === "bottom") {
+    return align === "start" ? "top-start" : align === "end" ? "top-end" : "top"
+  }
+  if (side === "top") {
+    return align === "start" ? "bottom-start" : align === "end" ? "bottom-end" : "bottom"
+  }
+  return side === "right" ? "left" : "right"
 }
 
 export interface UseGlassPopupOptions {
@@ -220,31 +240,35 @@ export function GlassPopupAnchor(props: GlassPopupAnchorProps): JSX.Element {
   return createComponent(GlassPopupContext.Provider, {
     value: local.popup,
     get children() {
-      return jsx(
-        "div",
-        mergeProps(rest, {
-          ref(el: HostElement) { local.ref?.(el) },
-          onLayout(event: EventPayload & { width?: number; height?: number }) {
-            if (
-              (local.popup.matchWidth || local.popup.opening === "morph") &&
-              typeof event.width === "number" &&
-              typeof event.height === "number"
-            ) {
-              local.popup.setAnchorSize(event.width, event.height)
-            }
-            local.onLayout?.(event)
-          },
-          get style(): StyleDesc {
-            return {
-              position: "relative",
-              display: "flex",
-              alignItems: "start",
-              ...local.style,
-            }
-          },
-          get children() { return local.children },
-        }) as Record<string, unknown>
-      )
+      return createComponent(GlassPopupGroupContext.Provider, {
+        value: {
+          cohesionGroup: local.popup.cohesionGroup,
+          get opening() { return local.popup.opening },
+        },
+        get children() {
+          return jsx(
+            "div",
+            mergeProps(rest, {
+              ref(el: HostElement) { local.ref?.(el) },
+              onLayout(event: EventPayload & { width?: number; height?: number }) {
+                if (typeof event.width === "number" && typeof event.height === "number") {
+                  local.popup.setAnchorSize(event.width, event.height)
+                }
+                local.onLayout?.(event)
+              },
+              get style(): StyleDesc {
+                return {
+                  position: "relative",
+                  display: "flex",
+                  alignItems: "start",
+                  ...local.style,
+                }
+              },
+              get children() { return local.children },
+            }) as Record<string, unknown>
+          )
+        },
+      })
     },
   })
 }
@@ -324,12 +348,70 @@ export function GlassPopupSurface(props: GlassPopupSurfaceProps): JSX.Element {
         if (local.sideOffset !== undefined) return local.sideOffset
         if (opening() === "morph") {
           const ah = p.anchorHeight()
-          return over() === "center" && ah ? -Math.round(ah) : 4
+          return ah ? -Math.round(ah) : -40
         }
-        return opening() === "stretch" ? 8 : 6
+        return opening() === "stretch" ? 12 : 8
       }
       const alignOffset = () => local.alignOffset ?? 0
-      const stretchCohesion = () => (opening() === "stretch" ? 12 : 0)
+      const popupCohesion = () => (opening() === "stretch" ? 50 : opening() === "grow" ? 36 : 0)
+      const morphFrom = (): GlassMorphFrom | undefined => {
+        if (theme.reducedMotion) return undefined
+        const op = opening()
+        const s = side()
+        const a = align()
+        const anchor = morphAnchorFor(s, a)
+        const aw = p.anchorWidth() ?? 120
+        const ah = p.anchorHeight() ?? 40
+        const radius = Math.round(ah * 0.5)
+        if (op === "morph" && over() === "center") {
+          return {
+            mode: op,
+            width: aw,
+            height: ah,
+            radius,
+            offsetY: 0,
+            anchor: "center",
+          }
+        }
+        if (s === "top") {
+          return {
+            mode: op,
+            width: aw,
+            height: ah,
+            radius,
+            offsetY: gap() + ah,
+            anchor,
+          }
+        }
+        if (s === "right") {
+          return {
+            mode: op,
+            width: aw,
+            height: ah,
+            radius,
+            offsetX: -(gap() + aw),
+            anchor,
+          }
+        }
+        if (s === "left") {
+          return {
+            mode: op,
+            width: aw,
+            height: ah,
+            radius,
+            offsetX: gap() + aw,
+            anchor,
+          }
+        }
+        return {
+          mode: op,
+          width: aw,
+          height: ah,
+          radius,
+          offsetY: -(gap() + ah),
+          anchor,
+        }
+      }
 
       return createComponent(DismissableLayer, {
         onEscapeKeyDown(event: KeyEvent) {
@@ -413,10 +495,13 @@ export function GlassPopupSurface(props: GlassPopupSurfaceProps): JSX.Element {
                       get tintAlpha() { return local.tint },
                       get blur() { return local.blur },
                       get optics() { return local.optics },
-                      get cohesion() { return stretchCohesion() },
-                      get cohesionGroup() {
-                        return stretchCohesion() > 0 ? p.cohesionGroup : undefined
+                      get cohesion() { return popupCohesion() },
+                      get cohesionGroup() { return p.cohesionGroup },
+                      get cohesionMode() {
+                        return opening() === "morph" ? undefined : ("transient" as const)
                       },
+                      get tempo() { return p.tempo() },
+                      get morphFrom() { return morphFrom() },
                       get style(): StyleDesc {
                         const aw = p.anchorWidth()
                         return {
@@ -490,6 +575,8 @@ interface GlassSelectContextValue {
   tempo(): GlassTempo
   anchorWidth(): number | undefined
   setAnchorWidth(w: number): void
+  anchorHeight(): number | undefined
+  setAnchorHeight(h: number): void
   disabled(): boolean
 }
 
@@ -517,6 +604,7 @@ export function GlassSelect(props: GlassSelectProps): JSX.Element {
   const resolvedTempo = useGlassTempo(() => local.tempo)
   const cohesionGroup = `glass-select-${createUniqueId()}`
   const [anchorWidth, setAnchorWidth] = createSignal<number | undefined>()
+  const [anchorHeight, setAnchorHeight] = createSignal<number | undefined>()
 
   const items = () => {
     if (local.items) return local.items
@@ -533,6 +621,8 @@ export function GlassSelect(props: GlassSelectProps): JSX.Element {
     tempo: resolvedTempo,
     anchorWidth,
     setAnchorWidth,
+    anchorHeight,
+    setAnchorHeight,
     disabled: () => rest.disabled ?? false,
   }
 
@@ -610,8 +700,9 @@ export function GlassSelectTrigger(props: GlassSelectTriggerProps): JSX.Element 
     variant: "clear",
     material: "clear",
     get optics() { return local.optics },
-    cohesion: 12,
+    cohesion: 50,
     get cohesionGroup() { return ctx?.cohesionGroup },
+    get tempo() { return ctx?.tempo() },
     get interactive() { return !isDisabled() },
     get disabled() { return isDisabled() },
     get style(): StyleDesc {
@@ -651,9 +742,12 @@ export function GlassSelectTrigger(props: GlassSelectTriggerProps): JSX.Element 
     mergeProps(rest, {
       asChild: true,
       get disabled() { return isDisabled() },
-      onLayout(event: EventPayload & { width?: number }) {
+      onLayout(event: EventPayload & { width?: number; height?: number }) {
         local.onLayout?.(event)
-        if (typeof event.width === "number" && ctx) ctx.setAnchorWidth(event.width)
+        if (ctx) {
+          if (typeof event.width === "number") ctx.setAnchorWidth(event.width)
+          if (typeof event.height === "number") ctx.setAnchorHeight(event.height)
+        }
       },
       children: glassTrigger,
     })
@@ -700,7 +794,7 @@ export function GlassSelectContent(props: GlassSelectContentProps): JSX.Element 
   return createComponent(
     SelectContent,
     mergeProps(rest, {
-      get sideOffset() { return local.sideOffset ?? 8 },
+      get sideOffset() { return local.sideOffset ?? 12 },
       get style(): StyleDesc {
         return { backgroundColor: "transparent", padding: 0, ...local.style }
       },
@@ -713,8 +807,23 @@ export function GlassSelectContent(props: GlassSelectContentProps): JSX.Element 
           get tintAlpha() { return local.tint },
           get blur() { return local.blur },
           get optics() { return local.optics },
-          cohesion: 12,
+          cohesion: 50,
           get cohesionGroup() { return ctx?.cohesionGroup },
+          cohesionMode: "transient",
+          get tempo() { return ctx?.tempo() },
+          get morphFrom(): GlassMorphFrom | undefined {
+            if (theme.reducedMotion) return undefined
+            const offset = local.sideOffset ?? 12
+            const ah = ctx?.anchorHeight() ?? 40
+            return {
+              mode: "stretch",
+              width: ctx?.anchorWidth() ?? 200,
+              height: ah,
+              offsetY: -(offset + ah),
+              radius: Math.round(ah * 0.5),
+              anchor: "top-start",
+            }
+          },
           get style(): StyleDesc {
             const w = ctx?.anchorWidth()
             return {
@@ -920,6 +1029,8 @@ export function GlassPopoverTrigger(props: HostProps & { asChild?: boolean; chil
   return createComponent(
     GlassButton,
     mergeProps(rest, {
+      cohesion: 0,
+      cohesionGroup: popup.cohesionGroup,
       ref(el: HostElement) {
         popup.anchorRef.current = el
         local.ref?.(el)
@@ -1207,6 +1318,8 @@ export function GlassDropdownMenuTrigger(props: HostProps & { asChild?: boolean;
   return createComponent(
     GlassButton,
     mergeProps(rest, {
+      cohesion: 50,
+      cohesionGroup: menu.popup.cohesionGroup,
       ref(el: HostElement) {
         menu.popup.anchorRef.current = el
         local.ref?.(el)
@@ -1242,7 +1355,7 @@ export function GlassDropdownMenuContent(props: GlassDropdownMenuContentProps): 
       role: "menu",
       get side() { return local.side ?? "bottom" },
       get align() { return local.align ?? "center" },
-      get sideOffset() { return local.sideOffset ?? 12 },
+      get sideOffset() { return local.sideOffset },
       get surfaceStyle(): StyleDesc {
         return {
           padding: 6,
@@ -1526,6 +1639,8 @@ export function GlassMenuTrigger(props: HostProps & { asChild?: boolean; childre
     GlassButton,
     mergeProps(rest, {
       size: "lg" as const,
+      cohesion: 36,
+      cohesionGroup: menu.popup.cohesionGroup,
       ref(el: HostElement) {
         menu.popup.anchorRef.current = el
         local.ref?.(el)

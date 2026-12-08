@@ -23,7 +23,12 @@ export type {
 } from "./tokens.js"
 
 export { GlassLayer } from "./glass-layer.js"
-export type { GlassDroplet, GlassLayerProps, GlassLayerVariant } from "./glass-layer.js"
+export type {
+  GlassDroplet,
+  GlassLayerProps,
+  GlassLayerVariant,
+  GlassMorphFrom,
+} from "./glass-layer.js"
 
 export { GlassEffectContainer } from "./glass-effect-container.js"
 export type { GlassEffectContainerProps } from "./glass-effect-container.js"

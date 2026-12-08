@@ -40,6 +40,7 @@ import { motion } from "../motion.js"
 import {
   GlassLayer,
   type GlassLayerProps,
+  GlassPopupGroupContext,
   SolidShow,
   textOr,
   useGlassTempo,
@@ -287,6 +288,12 @@ interface GroupItemRecord {
   instance: () => HostElement | undefined
 }
 
+interface GroupPopupCohesion {
+  id: number
+  group: string
+  opening: "stretch" | "morph" | "grow"
+}
+
 interface GlassButtonGroupContextValue {
   orientation: () => GlassButtonGroupOrientation
   size: () => GlassButtonGroupSize
@@ -295,6 +302,7 @@ interface GlassButtonGroupContextValue {
   activeId: () => number | null
   setActiveId: (id: number) => void
   registerItem: (record: GroupItemRecord) => () => void
+  registerPopupCohesion: (group: string, opening: "stretch" | "morph" | "grow") => () => void
   moveFocus: (currentId: number, directionKey: string | undefined) => boolean
 }
 
@@ -318,6 +326,8 @@ export interface GlassButtonGroupProps extends Omit<HostProps, "style" | "childr
   loop?: boolean
   tempo?: GlassTempo
   optics?: GlassProps["optics"]
+  cohesion?: number
+  cohesionGroup?: string
   style?: StyleDesc
   children?: JSX.Element
   ref?: Ref
@@ -333,18 +343,23 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
     "loop",
     "tempo",
     "optics",
+    "cohesion",
+    "cohesionGroup",
     "style",
     "role",
     "children",
   ])
   const renderer = useGpuixRequired()
   const theme = useGlassTheme()
+  const popup = useContext(GlassPopupGroupContext)
   const resolvedTempo = useGlassTempo(() => local.tempo)
   const orientation = () => local.orientation ?? "horizontal"
   const size = () => local.size ?? "md"
   const disabled = () => local.disabled ?? false
   const items: GroupItemRecord[] = []
   const [activeId, setActiveId] = createSignal<number | null>(null)
+  const [popupCohesions, setPopupCohesions] = createSignal<GroupPopupCohesion[]>([])
+  let nextCohesionId = 0
 
   const ctx: GlassButtonGroupContextValue = {
     orientation,
@@ -353,6 +368,13 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
     tempo: resolvedTempo,
     activeId,
     setActiveId,
+    registerPopupCohesion(group, opening) {
+      const id = ++nextCohesionId
+      setPopupCohesions((prev) => [...prev, { id, group, opening }])
+      return () => {
+        setPopupCohesions((prev) => prev.filter((item) => item.id !== id))
+      }
+    },
     registerItem(record) {
       items.push(record)
       if (activeId() === null && !record.disabled()) setActiveId(record.id)
@@ -402,6 +424,18 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
                 : (local.tint ?? 0.04)
             },
             get optics() { return local.optics },
+            get cohesionGroup() {
+              const childPopup = popupCohesions()[popupCohesions().length - 1]
+              return local.cohesionGroup ?? popup?.cohesionGroup ?? childPopup?.group
+            },
+            get cohesion() {
+              if (local.cohesion !== undefined) return local.cohesion
+              const childPopup = popupCohesions()[popupCohesions().length - 1]
+              const activePopup = popup ?? childPopup
+              if (!activePopup) return undefined
+              return activePopup.opening === "morph" ? 0 : 50
+            },
+            animateBounds: true,
             get disabled() { return disabled() },
             get role() { return local.role ?? "group" },
             get "aria-disabled"() { return disabled() || undefined },
@@ -465,6 +499,7 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
     "ref",
   ])
   const group = useContext(GlassButtonGroupContext)
+  const itemPopup = useContext(GlassPopupGroupContext)
   const theme = useGlassTheme()
   const itemId = ++solidGroupItemSeq
   const [hovered, setHovered] = createSignal(false)
@@ -480,6 +515,9 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
         instance: el,
       })
     )
+    if (itemPopup?.cohesionGroup) {
+      onCleanup(group.registerPopupCohesion(itemPopup.cohesionGroup, itemPopup.opening))
+    }
   }
 
   const metrics = () => GROUP_METRICS[group?.size() ?? "md"]
@@ -584,7 +622,16 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
       if (local.icon !== undefined) parts.push(textOr(local.icon, labelStyle))
       if (local.children !== undefined) parts.push(textOr(local.children, labelStyle))
       if (local.reveal && (hovered() || focused())) {
-        parts.push(jsx("text", { get style() { return labelStyle() }, get children() { return local.reveal } }))
+        parts.push(
+          createComponent(motion.div, {
+            get initial() { return theme.reducedMotion ? false : { opacity: 0 } },
+            animate: { opacity: 1 },
+            get transition() { return { duration: theme.reducedMotion ? 0 : 0.22, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] } },
+            get children() {
+              return jsx("text", { get style() { return labelStyle() }, get children() { return local.reveal } })
+            },
+          })
+        )
       }
       return parts as unknown as JSX.Element
     },

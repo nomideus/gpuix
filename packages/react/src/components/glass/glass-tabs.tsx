@@ -249,7 +249,10 @@ export function GlassLens({ style, ...rest }: GlassLensProps): ReactElement | nu
   return (
     <motion.div
       animate={{ width: activeRect.width, height: activeRect.height }}
-      transition={{ duration: reducedMotion || rest.reducedMotion ? 0 : 0.2, ease: "easeOut" }}
+      transition={{
+        duration: reducedMotion || rest.reducedMotion ? 0 : 0.28,
+        ease: [0.22, 1.18, 0.36, 1],
+      }}
       style={{
         left,
         top,

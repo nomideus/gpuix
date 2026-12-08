@@ -111,6 +111,8 @@ export const GlassPopoverTrigger = forwardRef<PublicInstance, GlassPopoverTrigge
     return (
       <GlassButton
         ref={ref}
+        cohesion={0}
+        cohesionGroup={popup.cohesionGroup}
         {...props}
         aria-expanded={popup.open}
         onMouseDown={handleMouseDown}

@@ -40,14 +40,15 @@ impl MotionStyle {
         }
 
         Self {
-            width: value(self.width, target.width, progress),
-            height: value(self.height, target.height, progress),
-            opacity: value(self.opacity, target.opacity, progress),
+            width: value(self.width, target.width, progress).map(|v| v.max(0.0)),
+            height: value(self.height, target.height, progress).map(|v| v.max(0.0)),
+            opacity: value(self.opacity, target.opacity, progress).map(|v| v.clamp(0.0, 1.0)),
             top: value(self.top, target.top, progress),
             right: value(self.right, target.right, progress),
             bottom: value(self.bottom, target.bottom, progress),
             left: value(self.left, target.left, progress),
-            border_radius: value(self.border_radius, target.border_radius, progress),
+            border_radius: value(self.border_radius, target.border_radius, progress)
+                .map(|v| v.max(0.0)),
         }
     }
 
@@ -388,6 +389,13 @@ fn ease(progress: f64, ease: &MotionEase) -> f64 {
 }
 
 fn cubic_bezier(x: f64, [x1, y1, x2, y2]: [f64; 4]) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+
     fn sample(t: f64, a: f64, b: f64) -> f64 {
         let c = 3.0 * a;
         let b = 3.0 * (b - a) - c;
@@ -405,7 +413,7 @@ fn cubic_bezier(x: f64, [x1, y1, x2, y2]: [f64; 4]) -> f64 {
             high = middle;
         }
     }
-    sample((low + high) / 2.0, y1, y2).clamp(0.0, 1.0)
+    sample((low + high) / 2.0, y1, y2)
 }
 
 #[cfg(test)]
@@ -614,5 +622,30 @@ mod tests {
             .unwrap();
         assert_eq!(style.width, Some(100.0));
         assert_eq!(style.opacity, Some(0.5));
+    }
+
+    #[test]
+    fn cubic_bezier_allows_inertial_overshoot_while_clamping_opacity() {
+        let started = Instant::now();
+        let desc = serde_json::json!({
+            "initial": { "left": 0.0, "opacity": 0.0, "width": 80.0 },
+            "animate": { "left": 100.0, "opacity": 1.0, "width": 120.0 },
+            "transition": { "duration": 0.4, "ease": [0.34, 1.56, 0.64, 1.0] }
+        });
+        let mut state = MotionState::new(&desc, started).unwrap();
+        let mid = started + Duration::from_millis(220);
+        let style = state.visible_style(mid).unwrap();
+        assert!(
+            style.left.unwrap() > 100.0,
+            "expected inertial left overshoot > 100, got {:?}",
+            style.left
+        );
+        assert!(style.opacity.unwrap() <= 1.0);
+        assert!(style.width.unwrap() >= 0.0);
+
+        let end = started + Duration::from_millis(400);
+        let frame = state.frame(end);
+        assert!(!frame.active);
+        assert_eq!(state.visible_style(end).unwrap().left, Some(100.0));
     }
 }

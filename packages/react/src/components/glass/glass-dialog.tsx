@@ -14,6 +14,7 @@ import {
   createAlertDialogController,
   createConfirm,
   createDialogController,
+  glassDurationMs,
 } from "@gpuix/native/glass"
 import type {
   DialogController,
@@ -44,7 +45,14 @@ import { renderSlot, useControllableState } from "../floating.js"
 import { GlassButton } from "./glass-button.js"
 import type { GlassButtonSize } from "./glass-button.js"
 import { GlassLayer } from "./glass-layer.js"
-import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
+import { motion } from "../index.js"
+import {
+  GLASS_OPTICS_PRESETS,
+  GLASS_RADII,
+  QUICK,
+  useGlassTempo,
+  useGlassTheme,
+} from "./tokens.js"
 
 export {
   createAlertDialogController,
@@ -336,7 +344,11 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
     },
     ref
   ) {
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
+    const resolvedTempo = useGlassTempo()
+    const revealDuration = reducedMotion
+      ? 0
+      : glassDurationMs(180, QUICK.swapMs, resolvedTempo) / 1000
     const meta = useContext(GlassDialogMetaContext)
     return (
       <DialogPopup
@@ -373,6 +385,11 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
           blur={blur}
           tintAlpha={tint}
           optics={optics}
+          morphFrom={
+            reducedMotion
+              ? undefined
+              : { mode: "morph", scaleX: 0.86, scaleY: 0.82, offsetY: 14, radius: 34, anchor: "center" }
+          }
           style={{
             display: "flex",
             flexDirection: "column",
@@ -386,7 +403,24 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
             ...surfaceStyle,
           }}
         >
-          {children}
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, top: 8 }}
+            animate={{ opacity: 1, top: 0 }}
+            transition={{
+              duration: revealDuration,
+              delay: reducedMotion ? 0 : 0.04,
+              ease: "easeOut",
+            }}
+            style={{
+              position: "relative",
+              display: "flex",
+              flexDirection: "column",
+              width: "100%",
+              gap: surfaceStyle?.gap ?? 14,
+            }}
+          >
+            {children}
+          </motion.div>
         </GlassLayer>
       </DialogPopup>
     )

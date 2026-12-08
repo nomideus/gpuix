@@ -18,9 +18,11 @@ import {
 import type { EventPayload } from "@gpuix/native"
 import type { KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
 import { useGpuix } from "../../hooks/use-gpuix.js"
+import { motion } from "../index.js"
 import { renderSlot, setRefs } from "../floating.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
+import { useGlassPopupContext } from "./glass-popup.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
@@ -33,6 +35,12 @@ interface GroupItemRecord {
   instance: PublicInstance | null
 }
 
+interface GroupPopupCohesion {
+  id: number
+  group: string
+  opening: "stretch" | "morph" | "grow"
+}
+
 interface GlassButtonGroupContextValue {
   orientation: GlassButtonGroupOrientation
   size: GlassButtonGroupSize
@@ -41,6 +49,7 @@ interface GlassButtonGroupContextValue {
   activeId: number | null
   registerItem: (record: GroupItemRecord) => void
   unregisterItem: (id: number) => void
+  registerPopupCohesion: (group: string, opening: "stretch" | "morph" | "grow") => () => void
   setActiveId: (id: number) => void
   moveFocus: (currentId: number, directionKey: string | undefined) => boolean
 }
@@ -87,9 +96,23 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
   ): ReactElement {
     const { renderer } = useGpuix()
     const { surface } = useGlassTheme()
+    const popup = useGlassPopupContext()
     const resolvedTempo = useGlassTempo(tempoProp)
     const itemsRef = useRef<GroupItemRecord[]>([])
     const [activeId, setActiveId] = useState<number | null>(null)
+    const [popupCohesions, setPopupCohesions] = useState<GroupPopupCohesion[]>([])
+    const nextCohesionId = useRef(0)
+
+    const registerPopupCohesion = useCallback(
+      (group: string, opening: "stretch" | "morph" | "grow") => {
+        const entryId = ++nextCohesionId.current
+        setPopupCohesions((prev) => [...prev, { id: entryId, group, opening }])
+        return () => {
+          setPopupCohesions((prev) => prev.filter((item) => item.id !== entryId))
+        }
+      },
+      []
+    )
 
     const registerItem = useCallback((record: GroupItemRecord) => {
       const existing = itemsRef.current.find((item) => item.id === record.id)
@@ -142,6 +165,7 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
         activeId,
         registerItem,
         unregisterItem,
+        registerPopupCohesion,
         setActiveId,
         moveFocus,
       }),
@@ -153,11 +177,19 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
         activeId,
         registerItem,
         unregisterItem,
+        registerPopupCohesion,
         moveFocus,
       ]
     )
 
     const metrics = GROUP_METRICS[size]
+    const lastRegistered = popupCohesions[popupCohesions.length - 1]
+    const activeGroup = popup?.cohesionGroup ?? lastRegistered?.group
+    const activeOpening = popup?.opening ?? lastRegistered?.opening
+    const resolvedGroup = rest.cohesionGroup ?? activeGroup
+    const resolvedCohesion =
+      rest.cohesion ??
+      (activeOpening ? (activeOpening === "morph" ? 0 : 50) : undefined)
     const defaultTintAlpha =
       material === "tinted" ? tint ?? surface.tintedAlpha : tint ?? 0.04
 
@@ -167,8 +199,11 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
           ref={ref}
           defaults={GLASS_OPTICS_PRESETS.group}
           {...rest}
+          cohesionGroup={resolvedGroup}
+          cohesion={resolvedCohesion}
           variant={material}
           material={material}
+          animateBounds
           tintAlpha={defaultTintAlpha}
           disabled={disabled}
           role={role ?? "group"}
@@ -230,7 +265,8 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
     forwardedRef
   ): ReactElement {
     const group = useContext(GlassButtonGroupContext)
-    const { surface, appearance } = useGlassTheme()
+    const itemPopup = useGlassPopupContext()
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     const [itemId] = useState(() => ++groupItemSeq)
     const [hovered, setHovered] = useState(false)
     const [focused, setFocused] = useState(false)
@@ -241,6 +277,12 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
     disabledRef.current = isDisabled
     const registerItem = group?.registerItem
     const unregisterItem = group?.unregisterItem
+    const registerPopupCohesion = group?.registerPopupCohesion
+
+    useEffect(() => {
+      if (!registerPopupCohesion || !itemPopup?.cohesionGroup) return
+      return registerPopupCohesion(itemPopup.cohesionGroup, itemPopup.opening)
+    }, [itemPopup?.cohesionGroup, itemPopup?.opening, registerPopupCohesion])
 
     const size = group?.size ?? "md"
     const metrics = GROUP_METRICS[size]
@@ -312,15 +354,21 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
         {icon !== undefined ? wrap(icon) : null}
         {children !== undefined ? wrap(children) : null}
         {showReveal ? (
-          <text
-            style={{
-              color: surface.textColor,
-              fontSize: metrics.fontSize,
-              fontWeight: "600",
-            }}
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1.16, 0.36, 1] }}
           >
-            {reveal}
-          </text>
+            <text
+              style={{
+                color: surface.textColor,
+                fontSize: metrics.fontSize,
+                fontWeight: "600",
+              }}
+            >
+              {reveal}
+            </text>
+          </motion.div>
         ) : null}
       </>
     )

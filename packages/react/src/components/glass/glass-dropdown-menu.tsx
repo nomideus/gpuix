@@ -222,6 +222,8 @@ export const GlassDropdownMenuTrigger = forwardRef<
   return (
     <GlassButton
       ref={ref}
+      cohesion={50}
+      cohesionGroup={popup.cohesionGroup}
       {...props}
       aria-expanded={popup.open}
       onMouseDown={handleMouseDown}
@@ -252,7 +254,7 @@ export const GlassDropdownMenuContent = forwardRef<
   {
     side = "bottom",
     align = "center",
-    sideOffset = 12,
+    sideOffset,
     tint,
     blur,
     optics,

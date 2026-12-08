@@ -9,7 +9,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   onCleanup,
   useContext,
   type JSX,
@@ -133,7 +132,6 @@ function badgeFor(type: ToastType): { glyph: string; color: string } {
 export function GlassToaster(props: GlassToasterProps): JSX.Element {
   const store = () => props.toaster ?? toast
   const theme = useGlassTheme()
-  const toastGroup = `glass-toaster-${createUniqueId()}`
   const [records, setRecords] = createSignal<ToastRecord[]>(store().getToasts())
   const [expanded, setExpanded] = createSignal(Boolean(props.expanded))
 
@@ -289,10 +287,7 @@ export function GlassToaster(props: GlassToasterProps): JSX.Element {
                           get tint() { return props.tint },
                           get blur() { return props.blur },
                           get optics() { return props.optics },
-                          get cohesion() { return gathered() && visibleIds().length > 1 ? 10 : 0 },
-                          get cohesionGroup() {
-                            return gathered() && visibleIds().length > 1 ? toastGroup : undefined
-                          },
+                          cohesion: 0,
                         })
                       },
                     })
@@ -406,6 +401,18 @@ export function GlassToast(props: GlassToastProps): JSX.Element {
     get optics() { return props.optics },
     get cohesion() { return props.cohesion },
     get cohesionGroup() { return props.cohesionGroup },
+    get morphFrom() {
+      return theme.reducedMotion
+        ? undefined
+        : {
+            mode: "morph" as const,
+            scaleX: 0.88,
+            scaleY: 0.84,
+            offsetY: -18,
+            radius: GLASS_RADII.toast,
+            anchor: "center" as const,
+          }
+    },
     get role() {
       const r = rec()
       return r && (r.type === "error" || r.priority === "assertive") ? "alert" : "status"
@@ -582,67 +589,117 @@ export function GlassSweepHost(): JSX.Element {
           return jsx("div", {
             style: { position: "relative", width: "100%", height: "100%", pointerEvents: "none" },
             get children() {
-              return createComponent(GlassLayer, {
-                defaults: GLASS_OPTICS_PRESETS.sweep,
-                variant: "clear",
-                material: "clear",
-                bendMode: "radial",
-                get refract() { return state().refract },
-                get blur() { return state().blur },
-                get tintColor() { return state().colors[1] ?? "#0a6cff" },
-                get tintAlpha() {
-                  const s = state()
-                  const p = s.phase === "sweep" ? s.progress : s.pullProgress * 0.14
-                  return s.phase === "gather" ? 0.22 : Math.max(0.08, Math.sin(Math.min(1, p) * Math.PI) * 0.42)
+              return createComponent(SolidShow, {
+                get when() { return state().phase === "sweep" },
+                get fallback() {
+                  return createComponent(GlassLayer, {
+                    defaults: GLASS_OPTICS_PRESETS.sweep,
+                    variant: "clear",
+                    material: "clear",
+                    bendMode: "radial",
+                    get refract() { return Math.min(state().refract, 28) },
+                    get blur() { return Math.min(state().blur, 6) },
+                    get tintColor() { return state().colors[1] ?? "#0a6cff" },
+                    get tintAlpha() {
+                      const cur = state()
+                      return cur.phase === "gather" ? 0.26 : Math.max(0.1, cur.pullProgress * 0.24)
+                    },
+                    get borderColor() { return state().colors[2] ?? "#5aa9ff" },
+                    shadowFlush: true,
+                    morphFrom: {
+                      mode: "morph" as const,
+                      scaleX: 0.45,
+                      scaleY: 0.45,
+                      anchor: "center" as const,
+                    },
+                    get style(): StyleDesc {
+                      const cur = state()
+                      const w = windowSize()
+                      const widthWin = Math.max(320, w.width || 1000)
+                      const heightWin = Math.max(240, w.height || 720)
+                      const pull = cur.pullProgress
+                      let left = 0
+                      let top = 0
+                      let width = widthWin
+                      let height = 72
+                      let borderRadius = 36
+
+                      if (cur.from === "center") {
+                        const size = 84 + pull * 36
+                        const cx = cur.at?.x ?? widthWin * 0.5
+                        const cy = cur.at?.y ?? heightWin * 0.5
+                        left = cx - size * 0.5
+                        top = cy - size * 0.5
+                        width = size
+                        height = size
+                        borderRadius = GLASS_RADII.pill
+                      } else if (cur.from === "bottom") {
+                        top = heightWin - 64
+                      } else if (cur.from === "left") {
+                        left = -16
+                        width = 72
+                        height = heightWin
+                      } else if (cur.from === "right") {
+                        left = widthWin - 56
+                        width = 72
+                        height = heightWin
+                      } else {
+                        top = -16
+                      }
+                      return {
+                        position: "absolute",
+                        left,
+                        top,
+                        width,
+                        height,
+                        borderRadius,
+                        pointerEvents: "none",
+                      }
+                    },
+                  })
                 },
-                get borderColor() { return state().colors[2] ?? "#5aa9ff" },
-                shadowFlush: true,
-                get style(): StyleDesc {
-                  const s = state()
-                  const ws = windowSize()
-                  const vw = Math.max(320, ws.width || 1000)
-                  const vh = Math.max(240, ws.height || 720)
-                  const bandW = s.bandWidth
-                  const p = s.phase === "sweep" ? s.progress : s.pullProgress * 0.14
-
-                  let left = 0
-                  let top = 0
-                  let width = vw
-                  let height = bandW
-                  let borderRadius = 32
-
-                  if (s.from === "center") {
-                    const maxDim = Math.hypot(vw, vh)
-                    const size = Math.max(72, p * maxDim)
-                    const cx = s.at?.x ?? vw * 0.5
-                    const cy = s.at?.y ?? vh * 0.5
-                    left = cx - size * 0.5
-                    top = cy - size * 0.5
-                    width = size
-                    height = size
-                    borderRadius = GLASS_RADII.pill
-                  } else if (s.from === "bottom") {
-                    top = vh - bandW * 0.4 - p * (vh + bandW)
-                  } else if (s.from === "left") {
-                    left = -bandW * 0.6 + p * (vw + bandW)
-                    width = bandW
-                    height = vh
-                  } else if (s.from === "right") {
-                    left = vw - bandW * 0.4 - p * (vw + bandW)
-                    width = bandW
-                    height = vh
-                  } else {
-                    top = -bandW * 0.6 + p * (vh + bandW)
-                  }
-                  return {
-                    position: "absolute",
-                    left,
-                    top,
-                    width,
-                    height,
-                    borderRadius,
-                    pointerEvents: "none",
-                  }
+                get children() {
+                  return createComponent(GlassLayer, {
+                    defaults: GLASS_OPTICS_PRESETS.sweep,
+                    variant: "clear",
+                    material: "clear",
+                    bendMode: "bezel",
+                    bezelDepth: 56,
+                    bezelZoom: 1,
+                    refract: 36,
+                    dispersion: 0.42,
+                    blur: 0,
+                    blurMix: 0,
+                    frost: 0,
+                    rim: 1.5,
+                    get tintColor() { return state().colors[1] ?? "#0a6cff" },
+                    tintAlpha: 0.1,
+                    get borderColor() { return state().colors[2] ?? "#5aa9ff" },
+                    shadowFlush: true,
+                    get sweep() {
+                      const cur = state()
+                      return {
+                        from: cur.from,
+                        durationMs: cur.duration,
+                        atX: cur.at?.x,
+                        atY: cur.at?.y,
+                        bandWidth: Math.min(cur.bandWidth, 160),
+                      }
+                    },
+                    get style(): StyleDesc {
+                      const w = windowSize()
+                      const widthWin = Math.max(320, w.width || 1000)
+                      const heightWin = Math.max(240, w.height || 720)
+                      return {
+                        position: "absolute",
+                        left: 0,
+                        top: 0,
+                        width: widthWin,
+                        height: heightWin,
+                        pointerEvents: "none",
+                      }
+                    },
+                  })
                 },
               })
             },

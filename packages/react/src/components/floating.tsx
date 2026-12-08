@@ -87,6 +87,9 @@ function floatingSurfaceStateStyle(style?: InteractiveStyle): InteractiveStyle |
 
 function floatingSurfaceStyle(style?: StyleDesc): StyleDesc {
   const surface: StyleDesc = floatingSurfaceStateStyle(style) ?? {}
+  if (style?.backgroundColor === "transparent") {
+    surface.backgroundColor = "transparent"
+  }
   const hover = floatingSurfaceStateStyle(style?.hover)
   const active = floatingSurfaceStateStyle(style?.active)
   if (hover) surface.hover = hover

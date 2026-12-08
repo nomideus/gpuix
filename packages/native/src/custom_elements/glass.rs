@@ -55,23 +55,23 @@ pub const PRESS: Spring = Spring {
     damping: 36.0,
 };
 pub const PULL_RETURN: Spring = Spring {
-    stiffness: 460.0,
-    damping: 24.0,
+    stiffness: 400.0,
+    damping: 20.0,
 };
 
 const LENS_TRAVEL: Spring = Spring {
-    stiffness: 440.0,
-    damping: 25.0,
+    stiffness: 245.0,
+    damping: 18.2,
 };
 
 // Separate X/Y jelly springs give organic liquid squash-and-stretch on press/release.
 const JELLY_X: Spring = Spring {
-    stiffness: 340.0,
-    damping: 21.0,
+    stiffness: 320.0,
+    damping: 18.5,
 };
 const JELLY_Y: Spring = Spring {
-    stiffness: 420.0,
-    damping: 26.0,
+    stiffness: 410.0,
+    damping: 22.5,
 };
 const LIGHT_RAMP: Spring = Spring {
     stiffness: 560.0,
@@ -80,6 +80,86 @@ const LIGHT_RAMP: Spring = Spring {
 const LIGHT_DECAY: Spring = Spring {
     stiffness: 1150.0,
     damping: 62.0,
+};
+const STRETCH_W: Spring = Spring {
+    stiffness: 195.0,
+    damping: 23.0,
+};
+const STRETCH_H: Spring = Spring {
+    stiffness: 175.0,
+    damping: 19.5,
+};
+const STRETCH_POS: Spring = Spring {
+    stiffness: 180.0,
+    damping: 24.0,
+};
+const STRETCH_RADIUS: Spring = Spring {
+    stiffness: 180.0,
+    damping: 24.0,
+};
+const STRETCH_CLOSE: Spring = Spring {
+    stiffness: 290.0,
+    damping: 29.0,
+};
+const MORPH_LEAD: Spring = Spring {
+    stiffness: 360.0,
+    damping: 32.0,
+};
+const MORPH_CROSS: Spring = Spring {
+    stiffness: 215.0,
+    damping: 18.5,
+};
+const MORPH_POS: Spring = Spring {
+    stiffness: 270.0,
+    damping: 27.0,
+};
+const MORPH_RADIUS: Spring = Spring {
+    stiffness: 150.0,
+    damping: 24.0,
+};
+const MORPH_CLOSE_SOFT: Spring = Spring {
+    stiffness: 256.0,
+    damping: 30.7,
+};
+const GROW_OPEN: Spring = Spring {
+    stiffness: 165.0,
+    damping: 18.2,
+};
+const GROW_CLOSE: Spring = Spring {
+    stiffness: 320.0,
+    damping: 32.0,
+};
+const MORPH_ALPHA: Spring = Spring {
+    stiffness: 520.0,
+    damping: 36.0,
+};
+const BRIDGE_ATTACH: Spring = Spring {
+    stiffness: 520.0,
+    damping: 45.0,
+};
+const BRIDGE_SNAP: Spring = Spring {
+    stiffness: 38.0,
+    damping: 12.4,
+};
+const DROPLET_OUT: Spring = Spring {
+    stiffness: 290.0,
+    damping: 19.5,
+};
+const DROPLET_IN: Spring = Spring {
+    stiffness: 175.0,
+    damping: 18.5,
+};
+const BOUNDS_W: Spring = Spring {
+    stiffness: 260.0,
+    damping: 19.5,
+};
+const BOUNDS_H: Spring = Spring {
+    stiffness: 235.0,
+    damping: 18.8,
+};
+const BOUNDS_R: Spring = Spring {
+    stiffness: 250.0,
+    damping: 20.5,
 };
 
 /// Advance a scalar spring toward `target` over `dt` seconds.
@@ -129,13 +209,19 @@ fn rubber_band_drag(offset: f32, deadband: f32, limit: f32) -> f32 {
     limit * (eff / (limit * 2.2)).tanh() * offset.signum()
 }
 
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let span = (edge1 - edge0).max(1e-5);
+    let t = ((x - edge0) / span).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Neighbor cohesion bridge softness in CSS px based on edge-to-edge gap.
 pub fn cohesion_softness(gap_px: f32, reach_px: f32, max_softness: f32) -> f32 {
     if reach_px <= 0.0 || max_softness <= 0.0 || gap_px >= reach_px {
         return 0.0;
     }
-    let t = (1.0 - (gap_px.max(0.0) / reach_px)).clamp(0.0, 1.0);
-    t * t * max_softness
+    let t = (gap_px.max(0.0) / reach_px).clamp(0.0, 1.0);
+    max_softness * (1.0 - t * t)
 }
 
 /// Subtle horizontal/vertical swell scales when a glass lens is pressed.
@@ -154,12 +240,231 @@ pub struct GlassPaintedEntry {
     pub corner_radius_css: f32,
     pub field_radius_css: f32,
     pub bevel: f32,
+    pub effective_cohesion: f32,
+    pub is_transient: bool,
+}
+
+#[derive(Clone)]
+struct MorphSnapshot {
+    id: u64,
+    cohesion_group: Option<String>,
+    base_bounds_css: Bounds<Pixels>,
+    base_opacity: f32,
+    config: GlassConfig,
+    style: Option<crate::style::StyleDesc>,
+    morph_x: SpringState,
+    morph_y: SpringState,
+    morph_w: SpringState,
+    morph_h: SpringState,
+    morph_r: SpringState,
+    morph_alpha: SpringState,
+    grow_spring: SpringState,
+    bridge_spring: SpringState,
+    resolved_anchor: Option<[f32; 5]>,
+}
+
+struct ClosingGlassMorph {
+    id: u64,
+    cohesion_group: Option<String>,
+    base_bounds_css: Bounds<Pixels>,
+    base_opacity: f32,
+    config: GlassConfig,
+    style: Option<crate::style::StyleDesc>,
+    morph_x: SpringState,
+    morph_y: SpringState,
+    morph_w: SpringState,
+    morph_h: SpringState,
+    morph_r: SpringState,
+    morph_alpha: SpringState,
+    grow_spring: SpringState,
+    bridge_spring: SpringState,
+    target_x: f32,
+    target_y: f32,
+    target_w: f32,
+    target_h: f32,
+    target_r: f32,
+    target_corners_avg: f32,
+}
+
+impl ClosingGlassMorph {
+    fn from_snapshot(snap: MorphSnapshot) -> Option<Self> {
+        let mf = snap.config.morph_from.as_ref()?;
+        let base_w = f32::from(snap.base_bounds_css.size.width).max(1.0);
+        let base_h = f32::from(snap.base_bounds_css.size.height).max(1.0);
+        let corners = resolved_corner_radii_css(snap.style.as_ref(), base_w, base_h);
+        let settled_r = (corners.top_left
+            + corners.top_right
+            + corners.bottom_right
+            + corners.bottom_left)
+            * 0.25;
+        let (target_x, target_y, target_w, target_h, target_r) =
+            if let Some([tx, ty, tw, th, tr]) = snap.resolved_anchor {
+                (tx, ty, tw.max(8.0), th.max(8.0), tr.max(0.0))
+            } else {
+                let tw = mf
+                    .width
+                    .unwrap_or_else(|| base_w * mf.scale_x.unwrap_or(1.0))
+                    .max(8.0);
+                let th = mf
+                    .height
+                    .unwrap_or_else(|| base_h * mf.scale_y.unwrap_or(1.0))
+                    .max(8.0);
+                let tr = mf.radius.unwrap_or(settled_r).max(0.0);
+                let (ax, ay) = anchor_origin_in_box(mf.anchor, base_w, base_h, tw, th);
+                (ax + mf.offset_x, ay + mf.offset_y, tw, th, tr)
+            };
+        Some(Self {
+            id: snap.id,
+            cohesion_group: snap.cohesion_group,
+            base_bounds_css: snap.base_bounds_css,
+            base_opacity: snap.base_opacity,
+            config: snap.config,
+            style: snap.style,
+            morph_x: snap.morph_x,
+            morph_y: snap.morph_y,
+            morph_w: snap.morph_w,
+            morph_h: snap.morph_h,
+            morph_r: snap.morph_r,
+            morph_alpha: snap.morph_alpha,
+            grow_spring: snap.grow_spring,
+            bridge_spring: snap.bridge_spring,
+            target_x,
+            target_y,
+            target_w,
+            target_h,
+            target_r,
+            target_corners_avg: settled_r,
+        })
+    }
+
+    fn step(&mut self, dt: f32) -> bool {
+        let mode = self
+            .config
+            .morph_from
+            .as_ref()
+            .map(|m| m.mode)
+            .unwrap_or_default();
+        let scaled_dt = match self.config.tempo {
+            GlassTempo::Quick => (dt * 1.35).min(0.05),
+            GlassTempo::Default => dt,
+        };
+        let base_w = f32::from(self.base_bounds_css.size.width).max(1.0);
+        let base_h = f32::from(self.base_bounds_css.size.height).max(1.0);
+
+        let close_p = match mode {
+            GlassMorphMode::Grow => {
+                step_spring(&mut self.grow_spring, 0.0, GROW_CLOSE, scaled_dt);
+                let g = self.grow_spring.value;
+                let (gx, gy, gw, gh, gr) = evaluate_grow_geometry(
+                    g,
+                    [
+                        self.target_x,
+                        self.target_y,
+                        self.target_w,
+                        self.target_h,
+                        self.target_r,
+                    ],
+                    base_w,
+                    base_h,
+                    self.target_corners_avg,
+                );
+                self.morph_x = SpringState::new(gx);
+                self.morph_y = SpringState::new(gy);
+                self.morph_w = SpringState::new(gw);
+                self.morph_h = SpringState::new(gh);
+                self.morph_r = SpringState::new(gr);
+                g.clamp(0.0, 1.0)
+            }
+            GlassMorphMode::Morph => {
+                step_spring(&mut self.morph_x, self.target_x, MORPH_CLOSE_SOFT, scaled_dt);
+                step_spring(&mut self.morph_y, self.target_y, MORPH_CLOSE_SOFT, scaled_dt);
+                step_spring(&mut self.morph_w, self.target_w, MORPH_CLOSE_SOFT, scaled_dt);
+                step_spring(&mut self.morph_h, self.target_h, MORPH_CLOSE_SOFT, scaled_dt);
+                step_spring(&mut self.morph_r, self.target_r, MORPH_CLOSE_SOFT, scaled_dt);
+                morph_remaining_to_target(
+                    [self.morph_x.value, self.morph_y.value, self.morph_w.value, self.morph_h.value],
+                    [self.target_x, self.target_y, self.target_w, self.target_h],
+                    [0.0, 0.0, base_w, base_h],
+                )
+            }
+            GlassMorphMode::Stretch => {
+                step_spring(&mut self.morph_x, self.target_x, STRETCH_CLOSE, scaled_dt);
+                step_spring(&mut self.morph_y, self.target_y, STRETCH_CLOSE, scaled_dt);
+                step_spring(&mut self.morph_w, self.target_w, STRETCH_CLOSE, scaled_dt);
+                step_spring(&mut self.morph_h, self.target_h, STRETCH_CLOSE, scaled_dt);
+                step_spring(&mut self.morph_r, self.target_r, STRETCH_CLOSE, scaled_dt);
+                morph_remaining_to_target(
+                    [self.morph_x.value, self.morph_y.value, self.morph_w.value, self.morph_h.value],
+                    [self.target_x, self.target_y, self.target_w, self.target_h],
+                    [0.0, 0.0, base_w, base_h],
+                )
+            }
+        };
+
+        if self.config.cohesion_mode == GlassCohesionMode::Transient && self.config.cohesion > 0.0 {
+            if close_p > 0.12 && close_p < 0.92 {
+                step_spring(&mut self.bridge_spring, 1.0, BRIDGE_ATTACH, scaled_dt);
+            } else if close_p <= 0.12 {
+                step_spring(&mut self.bridge_spring, 0.0, BRIDGE_ATTACH, scaled_dt);
+            }
+        }
+
+        let alpha = if close_p > 0.28 {
+            1.0
+        } else {
+            smoothstep(0.0, 0.28, close_p)
+        };
+        self.morph_alpha = SpringState::new(alpha);
+
+        if mode == GlassMorphMode::Grow {
+            return self.grow_spring.value > 0.025 || self.grow_spring.velocity.abs() > 0.08;
+        }
+        if close_p <= 0.03 {
+            return false;
+        }
+        let pos_settled = |s: SpringState, target: f32| {
+            (s.value - target).abs() <= 0.25 && s.velocity.abs() <= 0.8
+        };
+        !(pos_settled(self.morph_x, self.target_x)
+            && pos_settled(self.morph_y, self.target_y)
+            && pos_settled(self.morph_w, self.target_w)
+            && pos_settled(self.morph_h, self.target_h)
+            && pos_settled(self.morph_r, self.target_r))
+    }
+
+    fn as_anim_state(&self) -> GlassAnimState {
+        GlassAnimState {
+            morph_initialized: true,
+            morph_active: true,
+            morph_x: self.morph_x,
+            morph_y: self.morph_y,
+            morph_w: self.morph_w,
+            morph_h: self.morph_h,
+            morph_r: self.morph_r,
+            morph_alpha: self.morph_alpha,
+            grow_spring: self.grow_spring,
+            bridge_spring: self.bridge_spring,
+            resolved_anchor: Some([
+                self.target_x,
+                self.target_y,
+                self.target_w,
+                self.target_h,
+                self.target_r,
+            ]),
+            content_opacity: 0.0,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct GlassRegistryState {
     pub prev_frame: Vec<GlassPaintedEntry>,
     pub curr_frame: Vec<GlassPaintedEntry>,
+    prev_morphs: Vec<MorphSnapshot>,
+    curr_morphs: Vec<MorphSnapshot>,
+    closing_morphs: Vec<ClosingGlassMorph>,
+    last_finish_tick: Option<web_time::Instant>,
 }
 
 impl GlassRegistryState {
@@ -169,18 +474,69 @@ impl GlassRegistryState {
         self.curr_frame.clear();
         changed
     }
+
+    fn advance_morphs(&mut self, now: web_time::Instant) -> Vec<ClosingGlassMorph> {
+        let dt = match self.last_finish_tick.replace(now) {
+            Some(prev) => now.saturating_duration_since(prev).as_secs_f32().clamp(0.0, 0.05),
+            None => 0.0,
+        };
+
+        // Cancel any closing morph whose cohesion group re-opened cleanly.
+        self.closing_morphs.retain(|cm| {
+            let Some(group) = cm.cohesion_group.as_deref() else {
+                return true;
+            };
+            !self
+                .curr_morphs
+                .iter()
+                .any(|m| m.cohesion_group.as_deref() == Some(group))
+        });
+
+        let prev_morphs = std::mem::take(&mut self.prev_morphs);
+        for snap in prev_morphs {
+            let still_mounted = self.curr_morphs.iter().any(|m| m.id == snap.id);
+            if still_mounted {
+                continue;
+            }
+            if let Some(group) = snap.cohesion_group.as_deref() {
+                if self
+                    .curr_morphs
+                    .iter()
+                    .any(|m| m.cohesion_group.as_deref() == Some(group))
+                {
+                    continue;
+                }
+            }
+            if let Some(closing) = ClosingGlassMorph::from_snapshot(snap) {
+                self.closing_morphs.push(closing);
+            }
+        }
+        std::mem::swap(&mut self.prev_morphs, &mut self.curr_morphs);
+        self.curr_morphs.clear();
+
+        let mut active = std::mem::take(&mut self.closing_morphs);
+        active.retain_mut(|cm| cm.step(dt));
+        active
+    }
 }
 
 pub type SharedGlassRegistry = Rc<RefCell<GlassRegistryState>>;
 
 /// End-of-frame marker: removed or reshaped neighbours require a correction frame,
-/// even when the surviving lenses did not move or animate.
-pub fn glass_frame_finish(registry: SharedGlassRegistry) -> gpui::AnyElement {
-    GlassFrameFinishElement { registry }.into_any_element()
+/// even when the surviving lenses did not move or animate. Also paints native
+/// exit-morph contractions after deferred overlays at priority(10).
+pub fn glass_frame_finish(
+    registry: SharedGlassRegistry,
+    now: web_time::Instant,
+) -> gpui::AnyElement {
+    gpui::deferred(GlassFrameFinishElement { registry, now })
+        .with_priority(10)
+        .into_any_element()
 }
 
 struct GlassFrameFinishElement {
     registry: SharedGlassRegistry,
+    now: web_time::Instant,
 }
 
 impl IntoElement for GlassFrameFinishElement {
@@ -239,7 +595,31 @@ impl gpui::Element for GlassFrameFinishElement {
         window: &mut Window,
         _cx: &mut gpui::App,
     ) {
-        if self.registry.borrow_mut().finish_frame() {
+        let active_closing = self.registry.borrow_mut().advance_morphs(self.now);
+        let viewport = window.viewport_size();
+        let scale = window.scale_factor();
+        for cm in active_closing.iter() {
+            let anim = cm.as_anim_state();
+            let prim = build_liquid_glass_primitive(
+                cm.id,
+                cm.base_bounds_css,
+                viewport,
+                scale,
+                cm.base_opacity,
+                cm.style.as_ref(),
+                &cm.config,
+                &anim,
+                &self.registry,
+            );
+            window.paint_liquid_glass(prim);
+        }
+        let has_closing = !active_closing.is_empty();
+        let changed = {
+            let mut state = self.registry.borrow_mut();
+            state.closing_morphs = active_closing;
+            state.finish_frame()
+        };
+        if changed || has_closing {
             window.request_animation_frame();
         }
     }
@@ -261,11 +641,111 @@ fn edge_gap_px(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+fn anchor_origin_in_box(
+    anchor: GlassMorphAnchor,
+    base_w: f32,
+    base_h: f32,
+    init_w: f32,
+    init_h: f32,
+) -> (f32, f32) {
+    match anchor {
+        GlassMorphAnchor::Center => ((base_w - init_w) * 0.5, (base_h - init_h) * 0.5),
+        GlassMorphAnchor::Top => ((base_w - init_w) * 0.5, 0.0),
+        GlassMorphAnchor::TopStart => (0.0, 0.0),
+        GlassMorphAnchor::TopEnd => (base_w - init_w, 0.0),
+        GlassMorphAnchor::Bottom => ((base_w - init_w) * 0.5, base_h - init_h),
+        GlassMorphAnchor::BottomStart => (0.0, base_h - init_h),
+        GlassMorphAnchor::BottomEnd => (base_w - init_w, base_h - init_h),
+        GlassMorphAnchor::Left => (0.0, (base_h - init_h) * 0.5),
+        GlassMorphAnchor::Right => (base_w - init_w, (base_h - init_h) * 0.5),
+    }
+}
+
+fn morph_remaining_to_target(cur: [f32; 4], target: [f32; 4], start: [f32; 4]) -> f32 {
+    let total = (target[0] - start[0]).abs()
+        + (target[1] - start[1]).abs()
+        + (target[2] - start[2]).abs()
+        + (target[3] - start[3]).abs();
+    if total <= 1.0 {
+        return 0.0;
+    }
+    let remaining = (target[0] - cur[0]).abs()
+        + (target[1] - cur[1]).abs()
+        + (target[2] - cur[2]).abs()
+        + (target[3] - cur[3]).abs();
+    (remaining / total).clamp(0.0, 1.0)
+}
+
+fn evaluate_grow_geometry(
+    g: f32,
+    anchor: [f32; 5],
+    base_w: f32,
+    base_h: f32,
+    target_r: f32,
+) -> (f32, f32, f32, f32, f32) {
+    let [init_x, init_y, init_w, init_h, init_r] = anchor;
+    let init_cx = init_x + init_w * 0.5;
+    let init_cy = init_y + init_h * 0.5;
+    let base_cx = base_w * 0.5;
+    let base_cy = base_h * 0.5;
+    let along_y = (init_y + init_h <= 2.0)
+        || (init_y >= base_h - 2.0)
+        || (base_cy - init_cy).abs() >= (base_cx - init_cx).abs();
+    let ease = |leads: bool| -> f32 {
+        if g >= 1.0 {
+            g
+        } else if leads {
+            1.0 - (1.0 - g.max(0.0)).powf(1.6)
+        } else {
+            g.max(0.0).powf(1.4)
+        }
+    };
+    let px = ease(!along_y);
+    let py = ease(along_y);
+    let cur_w = (init_w + (base_w - init_w) * px).max(8.0);
+    let cur_h = (init_h + (base_h - init_h) * py).max(8.0);
+    let cur_cx = init_cx + (base_cx - init_cx) * px;
+    let cur_cy = init_cy + (base_cy - init_cy) * py;
+    let cur_x = cur_cx - cur_w * 0.5;
+    let cur_y = cur_cy - cur_h * 0.5;
+    let half = (cur_w * 0.5).min(cur_h * 0.5);
+    let far = g.clamp(0.0, 1.0);
+    let own = init_r.min(half) + (target_r.min(half) - init_r.min(half)) * far;
+    let round = half.min(own.max(0.68 * half));
+    let cur_r = half.min(own + (round - own) * (1.0 - smoothstep(0.35, 0.80, far)));
+    (cur_x, cur_y, cur_w, cur_h, cur_r)
+}
+
+fn lookup_anchor_entry(
+    id: u64,
+    group: &str,
+    registry: &SharedGlassRegistry,
+) -> Option<GlassPaintedEntry> {
+    if group.is_empty() {
+        return None;
+    }
+    let state = registry.borrow();
+    state
+        .curr_frame
+        .iter()
+        .chain(state.prev_frame.iter())
+        .find(|entry| entry.id != id && entry.group == group && !entry.is_transient)
+        .or_else(|| {
+            state
+                .curr_frame
+                .iter()
+                .chain(state.prev_frame.iter())
+                .find(|entry| entry.id != id && entry.group == group)
+        })
+        .cloned()
+}
+
 fn select_cohesion_neighbors(
     id: u64,
     group: &str,
     self_bounds_css: Bounds<Pixels>,
     cohesion: f32,
+    self_is_transient: bool,
     unit_css: f32,
     registry: &SharedGlassRegistry,
 ) -> (u32, [[f32; 4]; 4], [[f32; 4]; 4], f32) {
@@ -275,25 +755,44 @@ fn select_cohesion_neighbors(
         return (0, near_box, near_shape, 0.0);
     }
 
-    let reach_px = (cohesion * 2.5).max(32.0);
     let state = registry.borrow();
 
     // Prefer current-frame entries when available so first-frame order still
     // sees earlier siblings, and fall back to previous frame otherwise.
-    let mut candidates: Vec<(&GlassPaintedEntry, f32)> = Vec::new();
+    let mut candidates: Vec<(&GlassPaintedEntry, f32, f32, f32)> = Vec::new();
     let mut seen_ids = Vec::new();
     for entry in state.curr_frame.iter().chain(state.prev_frame.iter()) {
-        if entry.id == id || entry.group != group || seen_ids.contains(&entry.id) {
+        if entry.id == id
+            || entry.group != group
+            || entry.effective_cohesion <= 0.01
+            || seen_ids.contains(&entry.id)
+        {
             continue;
         }
         seen_ids.push(entry.id);
+        let pair_cohesion = cohesion.min(entry.effective_cohesion);
+        let pair_reach = (pair_cohesion * 3.0).max(48.0);
         let gap = edge_gap_px(self_bounds_css, entry.body_bounds_css);
-        if gap < reach_px {
-            candidates.push((entry, gap));
+        // Never let a static main control carve or discolor its face against an
+        // overlapping transient derived glass (popup opening/retracting over it).
+        if !self_is_transient && entry.is_transient && gap < -1.0 {
+            continue;
+        }
+        if gap < pair_reach {
+            candidates.push((entry, gap, pair_cohesion, pair_reach));
         }
     }
 
-    candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+    candidates.sort_by(|a, b| {
+        if self_is_transient {
+            b.0.is_transient
+                .cmp(&a.0.is_transient)
+                .reverse()
+                .then_with(|| a.1.total_cmp(&b.1))
+        } else {
+            a.1.total_cmp(&b.1)
+        }
+    });
     candidates.truncate(4);
 
     let self_cx = f32::from(self_bounds_css.origin.x) + f32::from(self_bounds_css.size.width) * 0.5;
@@ -301,8 +800,8 @@ fn select_cohesion_neighbors(
         f32::from(self_bounds_css.origin.y) + f32::from(self_bounds_css.size.height) * 0.5;
     let mut max_bridge_px = 0.0f32;
 
-    for (index, (other, gap)) in candidates.iter().enumerate() {
-        let softness_px = cohesion_softness(*gap, reach_px, cohesion);
+    for (index, (other, gap, pair_cohesion, pair_reach)) in candidates.iter().enumerate() {
+        let softness_px = cohesion_softness(*gap, *pair_reach, *pair_cohesion);
         max_bridge_px = max_bridge_px.max(softness_px);
         let other_cx = f32::from(other.body_bounds_css.origin.x)
             + f32::from(other.body_bounds_css.size.width) * 0.5;
@@ -375,6 +874,8 @@ const SUPPORTED_PROPS: &[&str] = &[
     "reducedMotion",
     "reducedTransparency",
     "motionPosition",
+    "morphFrom",
+    "tempo",
     "interactive",
     "pressScale",
     "pressGlow",
@@ -382,6 +883,10 @@ const SUPPORTED_PROPS: &[&str] = &[
     "pull",
     "cohesion",
     "cohesionGroup",
+    "cohesionMode",
+    "animateBounds",
+    "pulse",
+    "sweep",
     "droplets",
     "pressed",
     "hovered",
@@ -444,6 +949,74 @@ impl GlassBendMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GlassCohesionMode {
+    #[default]
+    Static,
+    Transient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GlassSweepFrom {
+    #[default]
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlassSweepConfig {
+    pub from: GlassSweepFrom,
+    pub duration_ms: f32,
+    pub at_x: Option<f32>,
+    pub at_y: Option<f32>,
+    pub band_width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GlassMorphMode {
+    Stretch,
+    #[default]
+    Morph,
+    Grow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GlassTempo {
+    #[default]
+    Default,
+    Quick,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GlassMorphAnchor {
+    #[default]
+    Center,
+    Top,
+    TopStart,
+    TopEnd,
+    Bottom,
+    BottomStart,
+    BottomEnd,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct GlassMorphFromConfig {
+    pub mode: GlassMorphMode,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub scale_x: Option<f32>,
+    pub scale_y: Option<f32>,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub radius: Option<f32>,
+    pub anchor: GlassMorphAnchor,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlassDropletConfig {
     pub x: f32,
@@ -504,6 +1077,9 @@ pub struct GlassConfig {
     pub pull: f32,
     pub cohesion: f32,
     pub cohesion_group: Option<String>,
+    pub cohesion_mode: GlassCohesionMode,
+    pub animate_bounds: bool,
+    pub pulse: Option<f32>,
     pub droplets: Vec<GlassDropletConfig>,
     pub pressed: Option<bool>,
     pub hovered: Option<bool>,
@@ -511,6 +1087,9 @@ pub struct GlassConfig {
     pub reduced_motion: bool,
     pub reduced_transparency: bool,
     pub motion_position: Option<[f32; 2]>,
+    pub morph_from: Option<GlassMorphFromConfig>,
+    pub sweep: Option<GlassSweepConfig>,
+    pub tempo: GlassTempo,
 }
 
 impl Default for GlassConfig {
@@ -563,6 +1142,9 @@ impl Default for GlassConfig {
             pull: 6.0,
             cohesion: 0.0,
             cohesion_group: None,
+            cohesion_mode: GlassCohesionMode::Static,
+            animate_bounds: false,
+            pulse: None,
             droplets: Vec::new(),
             pressed: None,
             hovered: None,
@@ -570,6 +1152,9 @@ impl Default for GlassConfig {
             reduced_motion: false,
             reduced_transparency: false,
             motion_position: None,
+            morph_from: None,
+            sweep: None,
+            tempo: GlassTempo::Default,
         }
     }
 }
@@ -660,6 +1245,18 @@ impl GlassConfig {
                     .filter(|s| !s.is_empty())
                     .map(ToString::to_string)
             }
+            "cohesionMode" => {
+                self.cohesion_mode = match value.as_str() {
+                    Some("transient") => GlassCohesionMode::Transient,
+                    _ => GlassCohesionMode::Static,
+                };
+            }
+            "animateBounds" => {
+                self.animate_bounds = value.as_bool().unwrap_or(false);
+            }
+            "pulse" => {
+                self.pulse = opt_f32(value);
+            }
             "droplets" => {
                 self.droplets = value
                     .as_array()
@@ -723,13 +1320,72 @@ impl GlassConfig {
                     .zip(value.get("y").and_then(opt_f32))
                     .map(|(x, y)| [x, y]);
             }
+            "morphFrom" => {
+                self.morph_from = if let Some(obj) = value.as_object() {
+                    let mode = match obj.get("mode").and_then(|v| v.as_str()) {
+                        Some("stretch") => GlassMorphMode::Stretch,
+                        Some("grow") => GlassMorphMode::Grow,
+                        _ => GlassMorphMode::Morph,
+                    };
+                    let anchor = match obj.get("anchor").and_then(|v| v.as_str()) {
+                        Some("top") => GlassMorphAnchor::Top,
+                        Some("top-start") => GlassMorphAnchor::TopStart,
+                        Some("top-end") => GlassMorphAnchor::TopEnd,
+                        Some("bottom") => GlassMorphAnchor::Bottom,
+                        Some("bottom-start") => GlassMorphAnchor::BottomStart,
+                        Some("bottom-end") => GlassMorphAnchor::BottomEnd,
+                        Some("left") => GlassMorphAnchor::Left,
+                        Some("right") => GlassMorphAnchor::Right,
+                        _ => GlassMorphAnchor::Center,
+                    };
+                    Some(GlassMorphFromConfig {
+                        mode,
+                        width: obj.get("width").and_then(opt_f32).filter(|w| *w > 0.0),
+                        height: obj.get("height").and_then(opt_f32).filter(|h| *h > 0.0),
+                        scale_x: obj.get("scaleX").and_then(opt_f32).filter(|s| *s > 0.0),
+                        scale_y: obj.get("scaleY").and_then(opt_f32).filter(|s| *s > 0.0),
+                        offset_x: obj.get("offsetX").and_then(opt_f32).unwrap_or(0.0),
+                        offset_y: obj.get("offsetY").and_then(opt_f32).unwrap_or(0.0),
+                        radius: obj.get("radius").and_then(opt_f32).filter(|r| *r >= 0.0),
+                        anchor,
+                    })
+                } else {
+                    None
+                };
+            }
+            "sweep" => {
+                self.sweep = if let Some(obj) = value.as_object() {
+                    let from = match obj.get("from").and_then(|v| v.as_str()) {
+                        Some("top") => GlassSweepFrom::Top,
+                        Some("bottom") => GlassSweepFrom::Bottom,
+                        Some("left") => GlassSweepFrom::Left,
+                        Some("right") => GlassSweepFrom::Right,
+                        _ => GlassSweepFrom::Center,
+                    };
+                    Some(GlassSweepConfig {
+                        from,
+                        duration_ms: obj.get("durationMs").and_then(opt_f32).unwrap_or(620.0).max(120.0),
+                        at_x: obj.get("atX").and_then(opt_f32),
+                        at_y: obj.get("atY").and_then(opt_f32),
+                        band_width: obj.get("bandWidth").and_then(opt_f32).unwrap_or(140.0),
+                    })
+                } else {
+                    None
+                };
+            }
+            "tempo" => {
+                self.tempo = match value.as_str() {
+                    Some("quick") => GlassTempo::Quick,
+                    _ => GlassTempo::Default,
+                };
+            }
             _ => {}
         }
     }
 
     fn effective_cohesion_group(&self) -> Option<&str> {
         if self.cohesion <= 0.0 {
-            return None;
+            return self.cohesion_group.as_deref();
         }
         Some(self.cohesion_group.as_deref().unwrap_or("default"))
     }
@@ -752,8 +1408,16 @@ fn opt_rgba(value: &serde_json::Value) -> Option<[f32; 4]> {
 
 // ── Per-element interaction & spring state ───────────────────────────
 
+#[derive(Clone, Debug, PartialEq)]
+struct AnimatedDroplet {
+    config: GlassDropletConfig,
+    progress: SpringState,
+    target: f32,
+    closing: f32,
+}
+
 #[derive(Default)]
-struct GlassAnimState {
+struct GlassAnimStateData {
     hovered: bool,
     pressed_pointer: bool,
     drag_origin: Option<Point<Pixels>>,
@@ -767,16 +1431,50 @@ struct GlassAnimState {
     pull_x_spring: SpringState,
     pull_y_spring: SpringState,
     position_springs: Option<[SpringState; 2]>,
+    morph_initialized: bool,
+    morph_active: bool,
+    morph_x: SpringState,
+    morph_y: SpringState,
+    morph_w: SpringState,
+    morph_h: SpringState,
+    morph_r: SpringState,
+    morph_alpha: SpringState,
+    grow_spring: SpringState,
+    bridge_spring: SpringState,
+    bridge_snapped: bool,
+    resolved_anchor: Option<[f32; 5]>,
+    content_opacity: f32,
+    owner_id: u64,
+    droplets_initialized: bool,
+    droplet_anim: Vec<AnimatedDroplet>,
+    sweep_initialized: bool,
+    sweep_active: bool,
+    sweep_elapsed: f32,
+    bounds_anim_active: bool,
+    bounds_w: SpringState,
+    bounds_h: SpringState,
+    bounds_r: SpringState,
+    last_layout_size: Option<(f32, f32, f32)>,
+    last_pulse: Option<f32>,
     last_tick: Option<web_time::Instant>,
 }
 
+type GlassAnimState = GlassAnimStateData;
+
 impl GlassAnimState {
-    fn step(&mut self, config: &GlassConfig, now: web_time::Instant) -> bool {
-        let dt = match self.last_tick.replace(now) {
+    fn step_dt(&mut self, now: web_time::Instant) -> f32 {
+        match self.last_tick.replace(now) {
             Some(prev) => now.saturating_duration_since(prev).as_secs_f32(),
             None => 0.0,
-        };
+        }
+    }
+
+    fn step_with_dt(&mut self, config: &GlassConfig, dt: f32) -> bool {
         let mut moving = false;
+        let scaled_dt = match config.tempo {
+            GlassTempo::Quick => (dt * 1.35).min(0.05),
+            GlassTempo::Default => dt,
+        };
         if let Some(target) = config.motion_position {
             if config.reduced_motion || config.disabled {
                 self.position_springs = Some(target.map(SpringState::new));
@@ -785,7 +1483,7 @@ impl GlassAnimState {
                     .position_springs
                     .get_or_insert_with(|| target.map(SpringState::new));
                 for (spring, target) in position.iter_mut().zip(target) {
-                    let active = step_spring(spring, target, LENS_TRAVEL, dt);
+                    let active = step_spring(spring, target, LENS_TRAVEL, scaled_dt);
                     // Position is in pixels, not normalized press units. f32 rounding
                     // can otherwise leave a settled lens scheduling frames forever.
                     if (spring.value - target).abs() <= 0.01 && spring.velocity.abs() <= 0.01 {
@@ -856,13 +1554,547 @@ impl GlassAnimState {
         } else {
             LIGHT_DECAY
         };
-        moving |= step_spring(&mut self.press_spring, target_press, JELLY_X, dt);
-        moving |= step_spring(&mut self.press_y_spring, target_press, JELLY_Y, dt);
-        moving |= step_spring(&mut self.light_spring, target_light, light_spring_cfg, dt);
-        moving |= step_spring(&mut self.hover_x_spring, target_hx, HOVER_X, dt);
-        moving |= step_spring(&mut self.hover_y_spring, target_hy, HOVER_Y, dt);
-        moving |= step_spring(&mut self.pull_x_spring, target_px, PULL_RETURN, dt);
-        moving |= step_spring(&mut self.pull_y_spring, target_py, PULL_RETURN, dt);
+        moving |= step_spring(&mut self.press_spring, target_press, JELLY_X, scaled_dt);
+        moving |= step_spring(&mut self.press_y_spring, target_press, JELLY_Y, scaled_dt);
+        moving |= step_spring(&mut self.light_spring, target_light, light_spring_cfg, scaled_dt);
+        moving |= step_spring(&mut self.hover_x_spring, target_hx, HOVER_X, scaled_dt);
+        moving |= step_spring(&mut self.hover_y_spring, target_hy, HOVER_Y, scaled_dt);
+        moving |= step_spring(&mut self.pull_x_spring, target_px, PULL_RETURN, scaled_dt);
+        moving |= step_spring(&mut self.pull_y_spring, target_py, PULL_RETURN, scaled_dt);
+        moving
+    }
+
+    #[cfg(test)]
+    fn step(&mut self, config: &GlassConfig, now: web_time::Instant) -> bool {
+        let dt = self.step_dt(now);
+        self.step_with_dt(config, dt)
+    }
+
+    fn step_morph(
+        &mut self,
+        config: &GlassConfig,
+        bounds_css: Bounds<Pixels>,
+        target_r: f32,
+        registry: Option<&SharedGlassRegistry>,
+        dt: f32,
+    ) -> bool {
+        let base_x = f32::from(bounds_css.origin.x);
+        let base_y = f32::from(bounds_css.origin.y);
+        let base_w = f32::from(bounds_css.size.width).max(1.0);
+        let base_h = f32::from(bounds_css.size.height).max(1.0);
+        let Some(mf) = &config.morph_from else {
+            self.morph_active = false;
+            self.content_opacity = 1.0;
+            return false;
+        };
+        let scaled_dt = match config.tempo {
+            GlassTempo::Quick => (dt * 1.75).min(0.05),
+            GlassTempo::Default => dt,
+        };
+        if !self.morph_initialized {
+            self.morph_initialized = true;
+            if config.reduced_motion || config.disabled {
+                self.morph_x = SpringState::new(0.0);
+                self.morph_y = SpringState::new(0.0);
+                self.morph_w = SpringState::new(base_w);
+                self.morph_h = SpringState::new(base_h);
+                self.morph_r = SpringState::new(target_r);
+                self.morph_alpha = SpringState::new(1.0);
+                self.grow_spring = SpringState::new(1.0);
+                self.bridge_spring = SpringState::new(0.0);
+                self.bridge_snapped = true;
+                self.resolved_anchor = None;
+                self.content_opacity = 1.0;
+                self.morph_active = false;
+                return false;
+            }
+
+            let live_trigger = if mf.scale_x.is_none() && mf.scale_y.is_none() {
+                registry
+                    .zip(config.cohesion_group.as_deref())
+                    .and_then(|(reg, group)| lookup_anchor_entry(self.id_hint(), group, reg))
+            } else {
+                None
+            };
+
+            let (init_x, init_y, init_w, init_h, init_r) = if let Some(tr) = live_trigger {
+                let tx = f32::from(tr.body_bounds_css.origin.x) - base_x;
+                let ty = f32::from(tr.body_bounds_css.origin.y) - base_y;
+                let tw = f32::from(tr.body_bounds_css.size.width).max(8.0);
+                let th = f32::from(tr.body_bounds_css.size.height).max(8.0);
+                let tr_r = tr.corner_radius_css.max(0.0);
+                match mf.mode {
+                    GlassMorphMode::Stretch => {
+                        let tr_cx = tx + tw * 0.5;
+                        let tr_cy = ty + th * 0.5;
+                        let base_cx = base_w * 0.5;
+                        let base_cy = base_h * 0.5;
+                        let dy = base_cy - tr_cy;
+                        let dx = base_cx - tr_cx;
+                        if dy.abs() >= dx.abs() && ty + th <= 2.0 {
+                            let iw = (tw * 0.78).max(24.0);
+                            let ih = (th * 0.65).max(20.0);
+                            (tx + (tw - iw) * 0.5, (ty + th) - ih * 0.14, iw, ih, ih * 0.5)
+                        } else if dy.abs() >= dx.abs() && ty >= base_h - 2.0 {
+                            let iw = (tw * 0.78).max(24.0);
+                            let ih = (th * 0.65).max(20.0);
+                            (tx + (tw - iw) * 0.5, ty - ih * 0.86, iw, ih, ih * 0.5)
+                        } else {
+                            (tx, ty, tw, th, tr_r)
+                        }
+                    }
+                    GlassMorphMode::Morph | GlassMorphMode::Grow => (tx, ty, tw, th, tr_r),
+                }
+            } else {
+                let iw = mf
+                    .width
+                    .unwrap_or_else(|| base_w * mf.scale_x.unwrap_or(1.0))
+                    .max(8.0);
+                let ih = mf
+                    .height
+                    .unwrap_or_else(|| base_h * mf.scale_y.unwrap_or(1.0))
+                    .max(8.0);
+                let ir = mf.radius.unwrap_or(target_r).max(0.0);
+                let (ax, ay) = anchor_origin_in_box(mf.anchor, base_w, base_h, iw, ih);
+                (ax + mf.offset_x, ay + mf.offset_y, iw, ih, ir)
+            };
+
+            let init_alpha = if config.cohesion > 0.0 || mf.anchor != GlassMorphAnchor::Center || config.cohesion_group.is_some() {
+                1.0
+            } else {
+                0.75
+            };
+            self.resolved_anchor = Some([init_x, init_y, init_w, init_h, init_r]);
+            self.morph_x = SpringState::new(init_x);
+            self.morph_y = SpringState::new(init_y);
+            self.morph_w = SpringState::new(init_w);
+            self.morph_h = SpringState::new(init_h);
+            self.morph_r = SpringState::new(init_r);
+            self.morph_alpha = SpringState::new(init_alpha);
+            self.grow_spring = SpringState::new(0.0);
+            self.content_opacity = 0.0;
+            if config.cohesion_mode == GlassCohesionMode::Transient && config.cohesion > 0.0 {
+                self.bridge_spring = SpringState::new(1.0);
+                self.bridge_snapped = false;
+            } else {
+                self.bridge_spring = SpringState::new(0.0);
+                self.bridge_snapped = true;
+            }
+            self.morph_active = true;
+            return true;
+        }
+        if !self.morph_active {
+            self.content_opacity = 1.0;
+            return false;
+        }
+        if config.reduced_motion || config.disabled {
+            self.morph_x = SpringState::new(0.0);
+            self.morph_y = SpringState::new(0.0);
+            self.morph_w = SpringState::new(base_w);
+            self.morph_h = SpringState::new(base_h);
+            self.morph_r = SpringState::new(target_r);
+            self.morph_alpha = SpringState::new(1.0);
+            self.grow_spring = SpringState::new(1.0);
+            self.bridge_spring = SpringState::new(0.0);
+            self.bridge_snapped = true;
+            self.content_opacity = 1.0;
+            self.morph_active = false;
+            return false;
+        }
+
+        let anchor = self.resolved_anchor.unwrap_or([0.0, 0.0, base_w, base_h, target_r]);
+        let anchor_xywh = [anchor[0], anchor[1], anchor[2], anchor[3]];
+
+        let (p, geom_done) = match mf.mode {
+            GlassMorphMode::Grow => {
+                let g_active = step_spring(&mut self.grow_spring, 1.0, GROW_OPEN, scaled_dt);
+                let g = self.grow_spring.value;
+                let (gx, gy, gw, gh, gr) =
+                    evaluate_grow_geometry(g, anchor, base_w, base_h, target_r);
+                self.morph_x = SpringState::new(gx);
+                self.morph_y = SpringState::new(gy);
+                self.morph_w = SpringState::new(gw);
+                self.morph_h = SpringState::new(gh);
+                self.morph_r = SpringState::new(gr);
+                step_spring(&mut self.morph_alpha, 1.0, MORPH_ALPHA, scaled_dt);
+                let done = !g_active
+                    || ((g - 1.0).abs() <= 0.008 && self.grow_spring.velocity.abs() <= 0.03);
+                (g.clamp(0.0, 1.0), done)
+            }
+            GlassMorphMode::Morph => {
+                let tall = (base_h - anchor[3]).abs() >= (base_w - anchor[2]).abs();
+                let (w_spring, h_spring) = if tall {
+                    (MORPH_CROSS, MORPH_LEAD)
+                } else {
+                    (MORPH_LEAD, MORPH_CROSS)
+                };
+                step_spring(&mut self.morph_x, 0.0, MORPH_POS, scaled_dt);
+                step_spring(&mut self.morph_y, 0.0, MORPH_POS, scaled_dt);
+                step_spring(&mut self.morph_w, base_w, w_spring, scaled_dt);
+                step_spring(&mut self.morph_h, base_h, h_spring, scaled_dt);
+                step_spring(&mut self.morph_r, target_r, MORPH_RADIUS, scaled_dt);
+                step_spring(&mut self.morph_alpha, 1.0, MORPH_ALPHA, scaled_dt);
+
+                let rem = morph_remaining_to_target(
+                    [self.morph_x.value, self.morph_y.value, self.morph_w.value, self.morph_h.value],
+                    [0.0, 0.0, base_w, base_h],
+                    anchor_xywh,
+                );
+                let pos_settled = |s: SpringState, target: f32| {
+                    (s.value - target).abs() <= 0.15 && s.velocity.abs() <= 0.5
+                };
+                let alpha_settled = (self.morph_alpha.value - 1.0).abs() <= 0.005
+                    && self.morph_alpha.velocity.abs() <= 0.05;
+                let done = alpha_settled
+                    && pos_settled(self.morph_x, 0.0)
+                    && pos_settled(self.morph_y, 0.0)
+                    && pos_settled(self.morph_w, base_w)
+                    && pos_settled(self.morph_h, base_h)
+                    && pos_settled(self.morph_r, target_r);
+                (1.0 - rem, done)
+            }
+            GlassMorphMode::Stretch => {
+                step_spring(&mut self.morph_x, 0.0, STRETCH_POS, scaled_dt);
+                step_spring(&mut self.morph_y, 0.0, STRETCH_POS, scaled_dt);
+                step_spring(&mut self.morph_w, base_w, STRETCH_W, scaled_dt);
+                step_spring(&mut self.morph_h, base_h, STRETCH_H, scaled_dt);
+                step_spring(&mut self.morph_r, target_r, STRETCH_RADIUS, scaled_dt);
+                step_spring(&mut self.morph_alpha, 1.0, MORPH_ALPHA, scaled_dt);
+
+                let rem = morph_remaining_to_target(
+                    [self.morph_x.value, self.morph_y.value, self.morph_w.value, self.morph_h.value],
+                    [0.0, 0.0, base_w, base_h],
+                    anchor_xywh,
+                );
+                let pos_settled = |s: SpringState, target: f32| {
+                    (s.value - target).abs() <= 0.15 && s.velocity.abs() <= 0.5
+                };
+                let alpha_settled = (self.morph_alpha.value - 1.0).abs() <= 0.005
+                    && self.morph_alpha.velocity.abs() <= 0.05;
+                let done = alpha_settled
+                    && pos_settled(self.morph_x, 0.0)
+                    && pos_settled(self.morph_y, 0.0)
+                    && pos_settled(self.morph_w, base_w)
+                    && pos_settled(self.morph_h, base_h)
+                    && pos_settled(self.morph_r, target_r);
+                (1.0 - rem, done)
+            }
+        };
+
+        self.content_opacity = match mf.mode {
+            GlassMorphMode::Stretch => smoothstep(0.32, 0.82, p),
+            GlassMorphMode::Grow => smoothstep(0.28, 0.78, p),
+            GlassMorphMode::Morph => {
+                if config.cohesion_group.is_some() || mf.anchor != GlassMorphAnchor::Center {
+                    smoothstep(0.38, 0.86, p)
+                } else {
+                    smoothstep(0.10, 0.62, p)
+                }
+            }
+        };
+
+        let bridge_cutoff = if mf.mode == GlassMorphMode::Grow { 0.25 } else { 0.28 };
+        let bridge_moving = if config.cohesion_mode == GlassCohesionMode::Transient
+            && config.cohesion > 0.0
+        {
+            let target_bridge = if p < bridge_cutoff { 1.0 } else { 0.0 };
+            let bridge_spring_cfg = if target_bridge > 0.5 {
+                BRIDGE_ATTACH
+            } else {
+                BRIDGE_SNAP
+            };
+            step_spring(&mut self.bridge_spring, target_bridge, bridge_spring_cfg, scaled_dt);
+            if self.bridge_spring.value < 0.14 && !self.bridge_snapped {
+                self.bridge_snapped = true;
+                self.press_y_spring.velocity += 1.1;
+                self.press_spring.velocity -= 0.5;
+            }
+            self.bridge_spring.value > 0.01 || self.bridge_spring.velocity.abs() > 0.05
+        } else {
+            false
+        };
+
+        if !bridge_moving && geom_done {
+            self.morph_x = SpringState::new(0.0);
+            self.morph_y = SpringState::new(0.0);
+            self.morph_w = SpringState::new(base_w);
+            self.morph_h = SpringState::new(base_h);
+            self.morph_r = SpringState::new(target_r);
+            self.morph_alpha = SpringState::new(1.0);
+            self.grow_spring = SpringState::new(1.0);
+            self.bridge_spring = SpringState::new(0.0);
+            self.content_opacity = 1.0;
+            self.morph_active = false;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn step_droplets(&mut self, config: &GlassConfig, dt: f32) -> bool {
+        if !self.droplets_initialized {
+            self.droplets_initialized = true;
+            self.droplet_anim = config
+                .droplets
+                .iter()
+                .take(4)
+                .cloned()
+                .map(|d| AnimatedDroplet {
+                    config: d,
+                    progress: SpringState::new(1.0),
+                    target: 1.0,
+                    closing: 0.0,
+                })
+                .collect();
+            return false;
+        }
+        if config.reduced_motion || config.disabled {
+            self.droplet_anim = config
+                .droplets
+                .iter()
+                .take(4)
+                .cloned()
+                .map(|d| AnimatedDroplet {
+                    config: d,
+                    progress: SpringState::new(1.0),
+                    target: 1.0,
+                    closing: 0.0,
+                })
+                .collect();
+            return false;
+        }
+
+        let active_press =
+            config.interactive && !config.disabled && config.pressed.unwrap_or(self.pressed_pointer);
+        let desired_len = config.droplets.len().min(4);
+        let desired = &config.droplets[..desired_len];
+        let mut matched_anim = vec![false; self.droplet_anim.len()];
+        let mut unmatched_desired = Vec::new();
+
+        // Match each desired droplet to the closest existing animated droplet by center
+        // position so switching between bottom pills and right-side Clear never teleports.
+        for next_cfg in desired {
+            let mut best: Option<(usize, f32)> = None;
+            for (i, d) in self.droplet_anim.iter().enumerate() {
+                if matched_anim[i] {
+                    continue;
+                }
+                let dist = (d.config.x - next_cfg.x).hypot(d.config.y - next_cfg.y);
+                if dist <= 44.0 && best.is_none_or(|(_, best_d)| dist < best_d) {
+                    best = Some((i, dist));
+                }
+            }
+            if let Some((i, _)) = best {
+                matched_anim[i] = true;
+                let d = &mut self.droplet_anim[i];
+                d.config = next_cfg.clone();
+                d.target = if active_press { 0.0 } else { 1.0 };
+            } else {
+                unmatched_desired.push(next_cfg);
+            }
+        }
+        for (i, d) in self.droplet_anim.iter_mut().enumerate() {
+            if !matched_anim[i] {
+                d.target = 0.0;
+            }
+        }
+        for next_cfg in unmatched_desired {
+            self.droplet_anim.push(AnimatedDroplet {
+                config: next_cfg.clone(),
+                progress: SpringState::new(0.0),
+                target: if active_press { 0.0 } else { 1.0 },
+                closing: 0.0,
+            });
+        }
+        self.droplet_anim.sort_by(|a, b| {
+            let a_active = a.target > 0.5;
+            let b_active = b.target > 0.5;
+            b_active
+                .cmp(&a_active)
+                .then_with(|| b.progress.value.total_cmp(&a.progress.value))
+        });
+        if self.droplet_anim.len() > 4 {
+            self.droplet_anim.truncate(4);
+        }
+
+        let scaled_dt = match config.tempo {
+            GlassTempo::Quick => (dt * 1.75).min(0.05),
+            GlassTempo::Default => dt,
+        };
+        let mut moving = false;
+        for d in self.droplet_anim.iter_mut() {
+            let spring = if d.target > d.progress.value {
+                DROPLET_OUT
+            } else {
+                DROPLET_IN
+            };
+            let active = step_spring(&mut d.progress, d.target, spring, scaled_dt);
+            if (d.progress.value - d.target).abs() <= 0.005 && d.progress.velocity.abs() <= 0.02 {
+                d.progress = SpringState::new(d.target);
+            } else {
+                moving |= active;
+            }
+            let target_closing = if d.target < 0.5 { 1.0 } else { 0.0 };
+            if (d.closing - target_closing).abs() > 1e-3 {
+                d.closing = (d.closing + (target_closing - d.closing) * (scaled_dt * 12.0).min(1.0))
+                    .clamp(0.0, 1.0);
+                moving = true;
+            } else {
+                d.closing = target_closing;
+            }
+        }
+
+        self.droplet_anim.retain(|d| {
+            d.target > 0.0 || d.progress.value > 0.015 || d.progress.velocity.abs() > 0.05
+        });
+        moving
+    }
+
+    fn step_bounds(
+        &mut self,
+        config: &GlassConfig,
+        base_w: f32,
+        base_h: f32,
+        target_r: f32,
+        dt: f32,
+    ) -> bool {
+        if !config.animate_bounds || config.reduced_motion || config.disabled || self.morph_active {
+            self.bounds_anim_active = false;
+            self.bounds_w = SpringState::new(base_w);
+            self.bounds_h = SpringState::new(base_h);
+            self.bounds_r = SpringState::new(target_r);
+            self.last_layout_size = Some((base_w, base_h, target_r));
+            return false;
+        }
+        if let Some((prev_w, prev_h, prev_r)) = self.last_layout_size {
+            let changed = (prev_w - base_w).abs() > 0.5
+                || (prev_h - base_h).abs() > 0.5
+                || (prev_r - target_r).abs() > 0.5;
+            if changed && !self.bounds_anim_active {
+                self.bounds_w = SpringState::new(prev_w);
+                self.bounds_h = SpringState::new(prev_h);
+                self.bounds_r = SpringState::new(prev_r);
+                self.bounds_anim_active = true;
+            }
+        }
+        self.last_layout_size = Some((base_w, base_h, target_r));
+        if !self.bounds_anim_active {
+            self.bounds_w = SpringState::new(base_w);
+            self.bounds_h = SpringState::new(base_h);
+            self.bounds_r = SpringState::new(target_r);
+            return false;
+        }
+
+        let scaled_dt = match config.tempo {
+            GlassTempo::Quick => (dt * 1.75).min(0.05),
+            GlassTempo::Default => dt,
+        };
+        step_spring(&mut self.bounds_w, base_w, BOUNDS_W, scaled_dt);
+        step_spring(&mut self.bounds_h, base_h, BOUNDS_H, scaled_dt);
+        step_spring(&mut self.bounds_r, target_r, BOUNDS_R, scaled_dt);
+
+        let settled = |s: SpringState, target: f32| {
+            (s.value - target).abs() <= 0.15 && s.velocity.abs() <= 0.5
+        };
+        if settled(self.bounds_w, base_w)
+            && settled(self.bounds_h, base_h)
+            && settled(self.bounds_r, target_r)
+        {
+            self.bounds_w = SpringState::new(base_w);
+            self.bounds_h = SpringState::new(base_h);
+            self.bounds_r = SpringState::new(target_r);
+            self.bounds_anim_active = false;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn step_sweep(&mut self, config: &GlassConfig, dt: f32) -> bool {
+        let Some(sw) = &config.sweep else {
+            self.sweep_initialized = false;
+            self.sweep_active = false;
+            self.sweep_elapsed = 0.0;
+            return false;
+        };
+        if config.reduced_motion || config.disabled {
+            self.sweep_initialized = true;
+            self.sweep_active = false;
+            self.sweep_elapsed = (sw.duration_ms / 1000.0).max(0.12);
+            return false;
+        }
+        if !self.sweep_initialized {
+            self.sweep_initialized = true;
+            self.sweep_active = true;
+            self.sweep_elapsed = 0.0;
+            return true;
+        }
+        if !self.sweep_active {
+            return false;
+        }
+        self.sweep_elapsed += dt.clamp(0.0, 0.05);
+        let duration_s = (sw.duration_ms / 1000.0).max(0.12);
+        if self.sweep_elapsed >= duration_s {
+            self.sweep_elapsed = duration_s;
+            self.sweep_active = false;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn id_hint(&self) -> u64 {
+        self.owner_id
+    }
+
+    #[cfg(test)]
+    fn step_with_morph(
+        &mut self,
+        config: &GlassConfig,
+        bounds_css: Bounds<Pixels>,
+        style: Option<&crate::style::StyleDesc>,
+        now: web_time::Instant,
+    ) -> bool {
+        self.step_with_morph_in_registry(config, bounds_css, style, None, now)
+    }
+
+    fn step_with_morph_in_registry(
+        &mut self,
+        config: &GlassConfig,
+        bounds_css: Bounds<Pixels>,
+        style: Option<&crate::style::StyleDesc>,
+        registry: Option<&SharedGlassRegistry>,
+        now: web_time::Instant,
+    ) -> bool {
+        let dt = self.step_dt(now);
+        let mut moving = self.step_with_dt(config, dt);
+        if let Some(next_pulse) = config.pulse {
+            if let Some(prev_pulse) = self.last_pulse {
+                if (next_pulse - prev_pulse).abs() > 1e-4
+                    && !config.reduced_motion
+                    && !config.disabled
+                {
+                    self.press_spring.velocity += 5.5;
+                    self.press_y_spring.velocity += 4.5;
+                    moving = true;
+                }
+            }
+            self.last_pulse = Some(next_pulse);
+        } else {
+            self.last_pulse = None;
+        }
+        let base_w = f32::from(bounds_css.size.width).max(1.0);
+        let base_h = f32::from(bounds_css.size.height).max(1.0);
+        let corners = resolved_corner_radii_css(style, base_w, base_h);
+        let target_r = (corners.top_left
+            + corners.top_right
+            + corners.bottom_right
+            + corners.bottom_left)
+            * 0.25;
+        moving |= self.step_morph(config, bounds_css, target_r, registry, dt);
+        moving |= self.step_bounds(config, base_w, base_h, target_r, dt);
+        moving |= self.step_droplets(config, dt);
+        moving |= self.step_sweep(config, dt);
         moving
     }
 }
@@ -883,6 +2115,22 @@ fn resolved_corner_radii_css(
         top_right: clamp_r(style.and_then(|s| s.border_top_right_radius)),
         bottom_right: clamp_r(style.and_then(|s| s.border_bottom_right_radius)),
         bottom_left: clamp_r(style.and_then(|s| s.border_bottom_left_radius)),
+    }
+}
+
+fn effective_cohesion_strength(config: &GlassConfig, anim: &GlassAnimState) -> f32 {
+    if config.cohesion <= 0.0 {
+        return 0.0;
+    }
+    match config.cohesion_mode {
+        GlassCohesionMode::Static => config.cohesion,
+        GlassCohesionMode::Transient => {
+            if anim.morph_active {
+                config.cohesion * anim.bridge_spring.value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        }
     }
 }
 
@@ -908,9 +2156,43 @@ fn build_liquid_glass_primitive(
         ),
         _ => ([0.0; 2], [0.0; 2]),
     };
-    let stretch = velocity.map(|speed| (speed.abs() * 0.00016).min(0.12));
-    let travel = (velocity[0].hypot(velocity[1]) / 600.0).min(1.0);
-    let aspect = (base_w / base_h).clamp(1.0, 6.0);
+    let (morph_w_base, morph_h_base, morph_offset_x, morph_offset_y, morph_alpha, morph_speed) =
+        if anim.morph_active {
+            let mw = anim.morph_w.value.max(8.0);
+            let mh = anim.morph_h.value.max(8.0);
+            let speed = anim.morph_w.velocity.hypot(anim.morph_h.velocity)
+                + anim.morph_x.velocity.hypot(anim.morph_y.velocity);
+            (
+                mw,
+                mh,
+                anim.morph_x.value,
+                anim.morph_y.value,
+                anim.morph_alpha.value.clamp(0.0, 1.0),
+                speed,
+            )
+        } else if anim.bounds_anim_active {
+            let bw = anim.bounds_w.value.max(8.0);
+            let bh = anim.bounds_h.value.max(8.0);
+            let speed = anim.bounds_w.velocity.hypot(anim.bounds_h.velocity);
+            (bw, bh, 0.0, 0.0, 1.0, speed)
+        } else {
+            (base_w, base_h, 0.0, 0.0, 1.0, 0.0)
+        };
+    let stretch_gain = if config.motion_position.is_some() {
+        0.00034
+    } else {
+        0.00016
+    };
+    let stretch = velocity.map(|speed| (speed.abs() * stretch_gain).min(0.12));
+    let vel_mag = velocity[0].hypot(velocity[1]);
+    let travel_lift = if config.motion_position.is_some() && !config.reduced_motion && !config.disabled
+    {
+        (vel_mag / 520.0).min(1.0)
+    } else {
+        0.0
+    };
+    let travel = ((vel_mag + morph_speed * 0.45) / 600.0).min(1.0);
+    let aspect = (morph_w_base / morph_h_base).clamp(1.0, 6.0);
     let x_swell_scale = config.press_scale / aspect.powf(0.35);
     let y_swell_scale = config.press_scale * 0.92;
     let swell_x = 1.0 + anim.press_spring.value.clamp(-0.25, 1.5) * x_swell_scale;
@@ -929,23 +2211,86 @@ fn build_liquid_glass_primitive(
         (pull_norm_y * 0.05 + anim.pull_y_spring.velocity.abs() * 0.00016).min(0.10);
     let total_stretch_x = (stretch[0] + pull_stretch_x).min(0.12);
     let total_stretch_y = (stretch[1] + pull_stretch_y).min(0.12);
-    let scale_x = (swell_x + anim.hover_x_spring.value + total_stretch_x - total_stretch_y * 0.50)
+    let scale_x = (swell_x + anim.hover_x_spring.value + total_stretch_x - total_stretch_y * 0.55)
         .clamp(0.84, 1.28);
-    let scale_y = (swell_y + anim.hover_y_spring.value + total_stretch_y - total_stretch_x * 0.50)
+    let scale_y = (swell_y + anim.hover_y_spring.value + total_stretch_y - total_stretch_x * 0.55)
         .clamp(0.84, 1.28);
 
-    let body_w_css = (base_w * scale_x).max(1.0);
-    let body_h_css = (base_h * scale_y).max(1.0);
-    let body_x_css = f32::from(bounds_css.origin.x) - (body_w_css - base_w) * 0.5
+    let body_w_css = (morph_w_base * scale_x).max(1.0);
+    let body_h_css = (morph_h_base * scale_y).max(1.0);
+    let body_x_css = f32::from(bounds_css.origin.x) + morph_offset_x
+        - (body_w_css - morph_w_base) * 0.5
         + anim.pull_x_spring.value
         + offset[0];
-    let body_y_css = f32::from(bounds_css.origin.y) - (body_h_css - base_h) * 0.5
+    let body_y_css = f32::from(bounds_css.origin.y) + morph_offset_y
+        - (body_h_css - morph_h_base) * 0.5
         + anim.pull_y_spring.value
         + offset[1];
-    let body_bounds_css = Bounds {
+    let mut opacity = opacity * morph_alpha;
+    let mut body_bounds_css = Bounds {
         origin: gpui::point(gpui::px(body_x_css), gpui::px(body_y_css)),
         size: gpui::size(gpui::px(body_w_css), gpui::px(body_h_css)),
     };
+    let mut sweep_corner_override: Option<f32> = None;
+    if let Some(sw) = &config.sweep {
+        if !config.reduced_motion && !config.disabled {
+            if !anim.sweep_active && anim.sweep_initialized {
+                opacity = 0.0;
+            } else {
+                let dur = (sw.duration_ms / 1000.0).max(0.12);
+                let p = (anim.sweep_elapsed / dur).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - p).powf(2.4);
+                let vw = f32::from(viewport_size_css.width).max(320.0);
+                let vh = f32::from(viewport_size_css.height).max(240.0);
+                match sw.from {
+                    GlassSweepFrom::Center => {
+                        let max_dim = vw.hypot(vh) * 1.15;
+                        let size = 84.0 + (max_dim - 84.0) * eased;
+                        let cx = sw.at_x.unwrap_or(vw * 0.5);
+                        let cy = sw.at_y.unwrap_or(vh * 0.5);
+                        body_bounds_css = Bounds {
+                            origin: gpui::point(gpui::px(cx - size * 0.5), gpui::px(cy - size * 0.5)),
+                            size: gpui::size(gpui::px(size), gpui::px(size)),
+                        };
+                        sweep_corner_override = Some(size * 0.5);
+                        opacity *= (1.0 - p).powf(1.2);
+                    }
+                    GlassSweepFrom::Top | GlassSweepFrom::Bottom => {
+                        let band = sw.band_width.clamp(64.0, 220.0);
+                        let y = if sw.from == GlassSweepFrom::Bottom {
+                            vh - band * 0.35 - (vh + band * 1.2) * eased
+                        } else {
+                            -band * 0.65 + (vh + band * 1.2) * eased
+                        };
+                        body_bounds_css = Bounds {
+                            origin: gpui::point(gpui::px(-16.0), gpui::px(y)),
+                            size: gpui::size(gpui::px(vw + 32.0), gpui::px(band)),
+                        };
+                        sweep_corner_override = Some(band * 0.45);
+                        opacity *= (p * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+                    }
+                    GlassSweepFrom::Left | GlassSweepFrom::Right => {
+                        let band = sw.band_width.clamp(64.0, 220.0);
+                        let x = if sw.from == GlassSweepFrom::Right {
+                            vw - band * 0.35 - (vw + band * 1.2) * eased
+                        } else {
+                            -band * 0.65 + (vw + band * 1.2) * eased
+                        };
+                        body_bounds_css = Bounds {
+                            origin: gpui::point(gpui::px(x), gpui::px(-16.0)),
+                            size: gpui::size(gpui::px(band), gpui::px(vh + 32.0)),
+                        };
+                        sweep_corner_override = Some(band * 0.45);
+                        opacity *= (p * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+    }
+    let body_x_css = f32::from(body_bounds_css.origin.x);
+    let body_y_css = f32::from(body_bounds_css.origin.y);
+    let body_w_css = f32::from(body_bounds_css.size.width).max(1.0);
+    let body_h_css = f32::from(body_bounds_css.size.height).max(1.0);
 
     let unit_css = (body_h_css / DESIGN_HEIGHT).max(1e-4);
     let unit = unit_css * scale;
@@ -958,7 +2303,36 @@ fn build_liquid_glass_primitive(
         .min(max_bevel_css / unit_css)
         .max(2.0);
 
-    let corners_css = resolved_corner_radii_css(style, body_w_css, body_h_css);
+    let mut corners_css = resolved_corner_radii_css(style, body_w_css, body_h_css);
+    if let Some(sweep_r) = sweep_corner_override {
+        let clamped = sweep_r.clamp(0.0, (body_w_css.min(body_h_css) * 0.5 - 0.5).max(0.0));
+        corners_css = Corners {
+            top_left: clamped,
+            top_right: clamped,
+            bottom_right: clamped,
+            bottom_left: clamped,
+        };
+    } else if anim.morph_active || anim.bounds_anim_active {
+        let base_corners = resolved_corner_radii_css(style, base_w, base_h);
+        let base_avg = (base_corners.top_left
+            + base_corners.top_right
+            + base_corners.bottom_right
+            + base_corners.bottom_left)
+            * 0.25;
+        let current_r = if anim.morph_active {
+            anim.morph_r.value
+        } else {
+            anim.bounds_r.value
+        };
+        let delta_r = current_r - base_avg;
+        let max_r = (body_w_css.min(body_h_css) * 0.5 - 0.5).max(0.0);
+        corners_css = Corners {
+            top_left: (base_corners.top_left + delta_r).clamp(0.0, max_r),
+            top_right: (base_corners.top_right + delta_r).clamp(0.0, max_r),
+            bottom_right: (base_corners.bottom_right + delta_r).clamp(0.0, max_r),
+            bottom_left: (base_corners.bottom_left + delta_r).clamp(0.0, max_r),
+        };
+    }
     let band_du = match config.bend_mode {
         GlassBendMode::Bezel if config.bezel_depth > 0.0 => config.bezel_depth / unit_css,
         _ => config.band.unwrap_or(0.0).max(0.0) / unit_css,
@@ -1033,16 +2407,56 @@ fn build_liquid_glass_primitive(
         };
     }
 
+    let eff_cohesion = effective_cohesion_strength(config, anim);
+    let self_is_transient = config.cohesion_mode == GlassCohesionMode::Transient || anim.morph_active;
     let (mut near_count, mut near_box, mut near_shape, mut max_bridge_px) =
         if let Some(group) = config.effective_cohesion_group() {
-            let res = select_cohesion_neighbors(
-                id,
-                group,
-                body_bounds_css,
-                config.cohesion,
-                unit_css,
-                registry,
-            );
+            let mut res = if eff_cohesion > 0.01 {
+                select_cohesion_neighbors(
+                    id,
+                    group,
+                    body_bounds_css,
+                    eff_cohesion,
+                    self_is_transient,
+                    unit_css,
+                    registry,
+                )
+            } else {
+                (0, [[0.0; 4]; 4], [[0.0; 4]; 4], 0.0)
+            };
+            // Always shield the main control from overlapping derived popups during
+            // Stretch/Grow open & retract even after transient cohesion snaps to 0.
+            if res.0 == 0
+                && anim.morph_active
+                && config
+                    .morph_from
+                    .as_ref()
+                    .is_some_and(|m| matches!(m.mode, GlassMorphMode::Stretch | GlassMorphMode::Grow))
+            {
+                if let Some(tr) = lookup_anchor_entry(id, group, registry) {
+                    if !tr.is_transient && edge_gap_px(body_bounds_css, tr.body_bounds_css) < 64.0 {
+                        let tr_cx = f32::from(tr.body_bounds_css.origin.x)
+                            + f32::from(tr.body_bounds_css.size.width) * 0.5;
+                        let tr_cy = f32::from(tr.body_bounds_css.origin.y)
+                            + f32::from(tr.body_bounds_css.size.height) * 0.5;
+                        let tr_hx = (f32::from(tr.body_bounds_css.size.width) * 0.5).max(0.5);
+                        let tr_hy = (f32::from(tr.body_bounds_css.size.height) * 0.5).max(0.5);
+                        res.0 = 1;
+                        res.1[0] = [
+                            (tr_cx - body_center_css_x) / unit_css,
+                            (tr_cy - body_center_css_y) / unit_css,
+                            tr_hx / unit_css,
+                            tr_hy / unit_css,
+                        ];
+                        res.2[0] = [
+                            tr.corner_radius_css / unit_css,
+                            tr.field_radius_css / unit_css,
+                            0.001 / unit_css,
+                            tr.bevel,
+                        ];
+                    }
+                }
+            }
             let mut state = registry.borrow_mut();
             state.curr_frame.push(GlassPaintedEntry {
                 id,
@@ -1051,6 +2465,8 @@ fn build_liquid_glass_primitive(
                 corner_radius_css: avg_corner_css,
                 field_radius_css: avg_field_css,
                 bevel,
+                effective_cohesion: eff_cohesion,
+                is_transient: self_is_transient,
             });
             res
         } else {
@@ -1065,43 +2481,102 @@ fn build_liquid_glass_primitive(
     let half_body_w_css = body_w_css * 0.5;
     let half_body_h_css = body_h_css * 0.5;
 
-    for droplet in config.droplets.iter() {
-        let slot = near_count as usize;
-        if slot >= 4 {
-            break;
-        }
-        let max_drop_field = (droplet.hx.min(droplet.hy) - 0.5).max(0.0);
-        let field_r_css = droplet.corner_radius.max(min_field_css).min(max_drop_field);
-        near_box[slot] = [
-            droplet.x / unit_css,
-            droplet.y / unit_css,
-            droplet.hx / unit_css,
-            droplet.hy / unit_css,
-        ];
-        near_shape[slot] = [
-            droplet.corner_radius / unit_css,
-            field_r_css / unit_css,
-            droplet.softness / unit_css,
-            droplet.bevel.unwrap_or(bevel).max(2.0),
-        ];
-        near_count += 1;
-        max_bridge_px = max_bridge_px.max(droplet.softness);
+    let mut push_droplet =
+        |dx: f32, dy: f32, hx: f32, hy: f32, corner_r: f32, softness: f32, drop_bevel: Option<f32>| {
+            let slot = near_count as usize;
+            if slot >= 4 {
+                return;
+            }
+            let max_drop_field = (hx.min(hy) - 0.5).max(0.0);
+            let field_r_css = corner_r.max(min_field_css).min(max_drop_field);
+            near_box[slot] = [
+                dx / unit_css,
+                dy / unit_css,
+                hx / unit_css,
+                hy / unit_css,
+            ];
+            near_shape[slot] = [
+                corner_r / unit_css,
+                field_r_css / unit_css,
+                softness / unit_css,
+                drop_bevel.unwrap_or(bevel).max(2.0),
+            ];
+            near_count += 1;
+            max_bridge_px = max_bridge_px.max(softness);
 
-        let left_reach = (droplet.x - droplet.hx - droplet.softness) + half_body_w_css;
-        let right_reach = (droplet.x + droplet.hx + droplet.softness) - half_body_w_css;
-        let top_reach = (droplet.y - droplet.hy - droplet.softness) + half_body_h_css;
-        let bottom_reach = (droplet.y + droplet.hy + droplet.softness) - half_body_h_css;
-        if left_reach < 0.0 {
-            extra_min_x_css = extra_min_x_css.max(-left_reach);
+            let left_reach = (dx - hx - softness) + half_body_w_css;
+            let right_reach = (dx + hx + softness) - half_body_w_css;
+            let top_reach = (dy - hy - softness) + half_body_h_css;
+            let bottom_reach = (dy + hy + softness) - half_body_h_css;
+            if left_reach < 0.0 {
+                extra_min_x_css = extra_min_x_css.max(-left_reach);
+            }
+            if right_reach > 0.0 {
+                extra_max_x_css = extra_max_x_css.max(right_reach);
+            }
+            if top_reach < 0.0 {
+                extra_min_y_css = extra_min_y_css.max(-top_reach);
+            }
+            if bottom_reach > 0.0 {
+                extra_max_y_css = extra_max_y_css.max(bottom_reach);
+            }
+        };
+
+    if anim.droplets_initialized {
+        for anim_drop in anim.droplet_anim.iter() {
+            let t = anim_drop.progress.value.clamp(0.0, 1.08);
+            if t <= 0.005 {
+                continue;
+            }
+            let cfg = &anim_drop.config;
+            let is_vertical = cfg.y.abs() > half_body_h_css;
+            let (start_x, start_y) = if is_vertical {
+                let clamp_x = (half_body_w_css - cfg.hx).max(0.0);
+                (
+                    cfg.x.clamp(-clamp_x, clamp_x),
+                    cfg.y.signum() * (half_body_h_css - cfg.hy).max(0.0),
+                )
+            } else if cfg.x.abs() > 1e-3 {
+                (cfg.x.signum() * (half_body_w_css - cfg.hx).max(0.0), 0.0)
+            } else {
+                (0.0, 0.0)
+            };
+            let cur_x = start_x + (cfg.x - start_x) * t;
+            let cur_y = start_y + (cfg.y - start_y) * t;
+            let raw_bridge = cfg.softness
+                * smoothstep(0.0, 0.14, t)
+                * (1.0 - smoothstep(0.78, 0.99, t));
+            let travel = (cur_x - start_x).hypot(cur_y - start_y);
+            let axis_half = if is_vertical {
+                half_body_w_css.min(cfg.hx)
+            } else {
+                half_body_h_css
+            };
+            let dip = (axis_half.hypot(travel * 0.5) - axis_half).max(0.0);
+            let closing_cap = (5.0 * dip + 12.0).max(0.0);
+            let eff_softness =
+                raw_bridge * (1.0 - anim_drop.closing) + raw_bridge.min(closing_cap) * anim_drop.closing;
+            push_droplet(
+                cur_x,
+                cur_y,
+                cfg.hx,
+                cfg.hy,
+                cfg.corner_radius,
+                eff_softness.max(0.0),
+                cfg.bevel,
+            );
         }
-        if right_reach > 0.0 {
-            extra_max_x_css = extra_max_x_css.max(right_reach);
-        }
-        if top_reach < 0.0 {
-            extra_min_y_css = extra_min_y_css.max(-top_reach);
-        }
-        if bottom_reach > 0.0 {
-            extra_max_y_css = extra_max_y_css.max(bottom_reach);
+    } else {
+        for droplet in config.droplets.iter() {
+            push_droplet(
+                droplet.x,
+                droplet.y,
+                droplet.hx,
+                droplet.hy,
+                droplet.corner_radius,
+                droplet.softness,
+                droplet.bevel,
+            );
         }
     }
 
@@ -1161,9 +2636,13 @@ fn build_liquid_glass_primitive(
         tint_color[3] = alpha.clamp(0.0, 1.0);
     }
 
-    let shadow_opacity = config
-        .shadow_opacity
-        .unwrap_or(if is_clear { 0.14 } else { 0.1 });
+    let shadow_opacity = if config.sweep.is_some() {
+        0.0
+    } else {
+        config
+            .shadow_opacity
+            .unwrap_or(if is_clear { 0.14 } else { 0.1 })
+    };
     let shadow_softness = config
         .shadow_softness
         .max(1.0)
@@ -1331,7 +2810,7 @@ fn build_liquid_glass_primitive(
         bezel_params: [
             config.bezel_depth.max(0.0) / unit_css,
             config.bezel_bend / unit_css,
-            (config.bezel_zoom + travel * 0.08).clamp(0.25, 8.0),
+            (config.bezel_zoom + travel * 0.12 + travel_lift * 0.10).clamp(0.25, 8.0),
             config.bezel_shine.clamp(0.0, 1.0),
         ],
         dir_radial: [light_dir[0], light_dir[1], radial_x, radial_y],
@@ -1352,6 +2831,13 @@ fn build_liquid_glass_primitive(
 
 // ── Custom GPUI Element Wrapper ──────────────────────────────────────
 
+struct LiquidGlassPrepaint {
+    moving: bool,
+    primitive: gpui::LiquidGlass,
+    morph_clip_bounds: Option<Bounds<Pixels>>,
+    morph_snapshot: Option<MorphSnapshot>,
+}
+
 struct LiquidGlassElement {
     id: u64,
     now: web_time::Instant,
@@ -1359,6 +2845,7 @@ struct LiquidGlassElement {
     style: Option<crate::style::StyleDesc>,
     anim_state: Rc<RefCell<GlassAnimState>>,
     registry: SharedGlassRegistry,
+    paint_reporter: Option<crate::automation::PaintReporter>,
     child: gpui::AnyElement,
 }
 
@@ -1372,7 +2859,7 @@ impl IntoElement for LiquidGlassElement {
 
 impl gpui::Element for LiquidGlassElement {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<LiquidGlassPrepaint>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -1396,25 +2883,11 @@ impl gpui::Element for LiquidGlassElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Self::PrepaintState {
-        let _ = self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
-        // The lens paints before the styled child and must honor its visibility.
         if bounds.size.width <= gpui::px(0.0)
             || bounds.size.height <= gpui::px(0.0)
             || self
@@ -1423,15 +2896,24 @@ impl gpui::Element for LiquidGlassElement {
                 .and_then(|style| style.visibility.as_deref())
                 == Some("hidden")
         {
-            self.child.paint(window, cx);
-            return;
+            let _ = self.child.prepaint(window, cx);
+            return None;
         }
+
         let now = self.now;
-        let (moving, primitive) = {
+        let scale = window.scale_factor().max(1e-4);
+        let (prepaint_data, content_offset) = {
             let mut anim = self.anim_state.borrow_mut();
+            anim.owner_id = self.id;
             anim.last_bounds_css = Some(bounds);
-            let moving = anim.step(&self.config, now);
-            let opacity = self
+            let moving = anim.step_with_morph_in_registry(
+                &self.config,
+                bounds,
+                self.style.as_ref(),
+                Some(&self.registry),
+                now,
+            );
+            let base_opacity = self
                 .style
                 .as_ref()
                 .and_then(|s| s.opacity)
@@ -1441,17 +2923,186 @@ impl gpui::Element for LiquidGlassElement {
                 self.id,
                 bounds,
                 window.viewport_size(),
-                window.scale_factor(),
-                opacity,
+                scale,
+                base_opacity,
                 self.style.as_ref(),
                 &self.config,
                 &anim,
                 &self.registry,
             );
-            (moving, primitive)
+            let body_x = primitive.body_bounds.origin.x.0 / scale;
+            let body_y = primitive.body_bounds.origin.y.0 / scale;
+            let body_w = primitive.body_bounds.size.width.0 / scale;
+            let body_h = primitive.body_bounds.size.height.0 / scale;
+            let base_x = f32::from(bounds.origin.x);
+            let base_y = f32::from(bounds.origin.y);
+            let base_w = f32::from(bounds.size.width).max(1.0);
+            let base_h = f32::from(bounds.size.height).max(1.0);
+
+            let (dx, dy) = if anim.morph_active {
+                let (mode, anchor) = self
+                    .config
+                    .morph_from
+                    .as_ref()
+                    .map(|m| (m.mode, m.anchor))
+                    .unwrap_or((GlassMorphMode::default(), GlassMorphAnchor::Center));
+                match mode {
+                    GlassMorphMode::Stretch => (
+                        (body_x + body_w * 0.5) - (base_x + base_w * 0.5),
+                        body_y - base_y,
+                    ),
+                    GlassMorphMode::Morph => {
+                        let dx = match anchor {
+                            GlassMorphAnchor::TopStart
+                            | GlassMorphAnchor::BottomStart
+                            | GlassMorphAnchor::Left => body_x - base_x,
+                            GlassMorphAnchor::TopEnd
+                            | GlassMorphAnchor::BottomEnd
+                            | GlassMorphAnchor::Right => (body_x + body_w) - (base_x + base_w),
+                            GlassMorphAnchor::Top
+                            | GlassMorphAnchor::Bottom
+                            | GlassMorphAnchor::Center => (body_x + body_w * 0.5) - (base_x + base_w * 0.5),
+                        };
+                        let dy = match anchor {
+                            GlassMorphAnchor::TopStart
+                            | GlassMorphAnchor::Top
+                            | GlassMorphAnchor::TopEnd => body_y - base_y,
+                            GlassMorphAnchor::BottomStart
+                            | GlassMorphAnchor::Bottom
+                            | GlassMorphAnchor::BottomEnd => (body_y + body_h) - (base_y + base_h),
+                            GlassMorphAnchor::Left
+                            | GlassMorphAnchor::Right
+                            | GlassMorphAnchor::Center => (body_y + body_h * 0.5) - (base_y + base_h * 0.5),
+                        };
+                        (dx, dy)
+                    }
+                    GlassMorphMode::Grow => (
+                        ((body_x + body_w * 0.5) - (base_x + base_w * 0.5)) * 0.35,
+                        (body_y - base_y) * 0.35,
+                    ),
+                }
+            } else {
+                (anim.pull_x_spring.value, anim.pull_y_spring.value)
+            };
+            let content_offset = if dx.abs() > 0.05 || dy.abs() > 0.05 {
+                gpui::point(gpui::px(dx), gpui::px(dy))
+            } else {
+                gpui::Point::default()
+            };
+
+            let morph_clip_bounds = if anim.morph_active || anim.bounds_anim_active {
+                Some(Bounds {
+                    origin: gpui::point(gpui::px(body_x), gpui::px(body_y)),
+                    size: gpui::size(gpui::px(body_w), gpui::px(body_h)),
+                })
+            } else {
+                None
+            };
+            let morph_snapshot = if self.config.morph_from.is_some()
+                && !self.config.reduced_motion
+                && !self.config.reduced_transparency
+                && base_opacity > 0.01
+            {
+                let corners = resolved_corner_radii_css(self.style.as_ref(), base_w, base_h);
+                let settled_r = (corners.top_left
+                    + corners.top_right
+                    + corners.bottom_right
+                    + corners.bottom_left)
+                    * 0.25;
+                Some(MorphSnapshot {
+                    id: self.id,
+                    cohesion_group: self.config.cohesion_group.clone(),
+                    base_bounds_css: bounds,
+                    base_opacity,
+                    config: self.config.clone(),
+                    style: self.style.clone(),
+                    morph_x: if anim.morph_active {
+                        anim.morph_x
+                    } else {
+                        SpringState::new(0.0)
+                    },
+                    morph_y: if anim.morph_active {
+                        anim.morph_y
+                    } else {
+                        SpringState::new(0.0)
+                    },
+                    morph_w: if anim.morph_active {
+                        anim.morph_w
+                    } else {
+                        SpringState::new(base_w)
+                    },
+                    morph_h: if anim.morph_active {
+                        anim.morph_h
+                    } else {
+                        SpringState::new(base_h)
+                    },
+                    morph_r: if anim.morph_active {
+                        anim.morph_r
+                    } else {
+                        SpringState::new(settled_r)
+                    },
+                    morph_alpha: if anim.morph_active {
+                        anim.morph_alpha
+                    } else {
+                        SpringState::new(1.0)
+                    },
+                    grow_spring: if anim.morph_active {
+                        anim.grow_spring
+                    } else {
+                        SpringState::new(1.0)
+                    },
+                    bridge_spring: if anim.morph_active {
+                        anim.bridge_spring
+                    } else {
+                        SpringState::new(0.0)
+                    },
+                    resolved_anchor: anim.resolved_anchor,
+                })
+            } else {
+                None
+            };
+            (
+                LiquidGlassPrepaint {
+                    moving,
+                    primitive,
+                    morph_clip_bounds,
+                    morph_snapshot,
+                },
+                content_offset,
+            )
         };
 
-        if moving {
+        window.with_element_offset(content_offset, |window| {
+            let _ = self.child.prepaint(window, cx);
+        });
+        Some(prepaint_data)
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        crate::automation::record_bounds(self.id, bounds);
+        if let Some(report) = &self.paint_reporter {
+            report(bounds, cx);
+        }
+
+        let Some(prepaint_data) = prepaint.take() else {
+            self.child.paint(window, cx);
+            return;
+        };
+
+        if let Some(snapshot) = prepaint_data.morph_snapshot {
+            self.registry.borrow_mut().curr_morphs.push(snapshot);
+        }
+
+        if prepaint_data.moving {
             window.request_animation_frame();
         }
 
@@ -1492,14 +3143,25 @@ impl gpui::Element for LiquidGlassElement {
 
         if self.config.reduced_transparency {
             let scale = window.scale_factor();
-            window.paint_quad(opaque_glass_quad(&primitive, scale));
-            for droplet_quad in opaque_droplet_quads(&primitive, &self.config.droplets, scale) {
+            window.paint_quad(opaque_glass_quad(&prepaint_data.primitive, scale));
+            for droplet_quad in
+                opaque_droplet_quads(&prepaint_data.primitive, &self.config.droplets, scale)
+            {
                 window.paint_quad(droplet_quad);
             }
         } else {
-            window.paint_liquid_glass(primitive);
+            window.paint_liquid_glass(prepaint_data.primitive);
         }
-        self.child.paint(window, cx);
+        if let Some(clip_bounds) = prepaint_data.morph_clip_bounds {
+            window.with_content_mask(
+                Some(gpui::ContentMask {
+                    bounds: clip_bounds,
+                }),
+                |window| self.child.paint(window, cx),
+            );
+        } else {
+            self.child.paint(window, cx);
+        }
     }
 }
 
@@ -1632,6 +3294,8 @@ impl GlassElement {
                 hover_y_spring: SpringState::new(0.0),
                 pull_x_spring: SpringState::new(0.0),
                 pull_y_spring: SpringState::new(0.0),
+                content_opacity: 1.0,
+                owner_id: id,
                 ..Default::default()
             })),
         }
@@ -1689,8 +3353,6 @@ impl CustomElement for GlassElement {
             el = el.relative();
         }
 
-        el = crate::automation::track_host_bounds(el, ctx.id, None, ctx.paint_reporter.clone());
-
         if let Some(handle) = ctx.focus_handle {
             el = el.track_focus(handle);
             el = apply_focus_visible(el, ctx.id, ctx.style, ctx.keyboard_focus.as_deref());
@@ -1713,6 +3375,23 @@ impl CustomElement for GlassElement {
             el = el.capture_pointer();
         }
 
+        let child_opacity = if config.morph_from.is_some()
+            && !config.reduced_motion
+            && !config.disabled
+        {
+            let anim = self.anim_state.borrow();
+            if !anim.morph_initialized {
+                0.0
+            } else {
+                anim.content_opacity.clamp(0.0, 1.0)
+            }
+        } else {
+            1.0
+        };
+        if child_opacity < 0.999 {
+            el = el.opacity(child_opacity);
+        }
+
         for child in ctx.children {
             el = el.child(child);
         }
@@ -1724,6 +3403,7 @@ impl CustomElement for GlassElement {
             style: style_owned,
             anim_state: self.anim_state.clone(),
             registry: ctx.glass_registry,
+            paint_reporter: ctx.paint_reporter.clone(),
             child: el.into_any_element(),
         }
         .into_any_element()
@@ -2087,6 +3767,7 @@ impl CustomElement for GlassGroupElement {
         }
         el = crate::accessibility::apply_accessibility(el, ctx.props, None);
         el = super::wire_standard_events(el, &ctx);
+
         for child in ctx.children {
             el = el.child(child);
         }
@@ -2434,6 +4115,8 @@ mod tests {
             corner_radius_css: 10.0,
             field_radius_css: 12.0,
             bevel: 8.0,
+            effective_cohesion: 12.0,
+            is_transient: false,
         };
         for change in 0..5 {
             match change {
@@ -2543,6 +4226,8 @@ mod tests {
             corner_radius_css: 20.0,
             field_radius_css: 20.0,
             bevel: 62.0,
+            effective_cohesion: 16.0,
+            is_transient: false,
         });
 
         let bounds = Bounds {
@@ -2863,5 +4548,808 @@ mod tests {
         let neg = rubber_band_drag(-80.0, 3.0, limit);
         assert!(small > 0.0 && small < large && large < limit);
         assert!(neg < 0.0 && neg > -limit);
+    }
+
+    #[test]
+    fn morph_from_starts_at_anchor_shape_settles_cleanly_and_reduced_motion_snaps() {
+        let registry: SharedGlassRegistry = Default::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(100.0), gpui::px(200.0)),
+            size: gpui::size(gpui::px(288.0), gpui::px(180.0)),
+        };
+        let raw = HashMap::from([(
+            "morphFrom".to_string(),
+            serde_json::json!({
+                "width": 120.0,
+                "height": 40.0,
+                "offsetY": -14.0,
+                "radius": 20.0,
+                "anchor": "top",
+            }),
+        )]);
+        let config = GlassConfig::from_raw_props(&raw);
+        let mut anim = GlassAnimState::default();
+        let now = web_time::Instant::now();
+        assert!(anim.step_with_morph(&config, bounds, None, now));
+        assert!(anim.morph_active);
+        let initial = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &config,
+            &anim,
+            &registry,
+        );
+        assert_eq!(initial.body_bounds.size.width.0, 240.0);
+        assert_eq!(initial.body_bounds.size.height.0, 80.0);
+        assert_eq!(initial.body_bounds.origin.y.0, (200.0 - 14.0) * 2.0);
+        assert_eq!(initial.opacity, 1.0);
+
+        let mut mid_refract = initial.refraction_a[1];
+        for frame in 1..6 {
+            anim.step_with_morph(
+                &config,
+                bounds,
+                None,
+                now + std::time::Duration::from_millis(frame * 16),
+            );
+            let p = build_liquid_glass_primitive(
+                1,
+                bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                2.0,
+                1.0,
+                None,
+                &config,
+                &anim,
+                &registry,
+            );
+            mid_refract = mid_refract.max(p.refraction_a[1]);
+        }
+        assert!(mid_refract > initial.refraction_a[1]);
+
+        for frame in 6..240 {
+            let moving = anim.step_with_morph(
+                &config,
+                bounds,
+                None,
+                now + std::time::Duration::from_millis(frame * 16),
+            );
+            if !moving {
+                break;
+            }
+        }
+        assert!(!anim.morph_active, "morph springs must settle cleanly");
+        let settled = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &config,
+            &anim,
+            &registry,
+        );
+        assert_eq!(settled.body_bounds.size.width.0, 576.0);
+        assert_eq!(settled.body_bounds.size.height.0, 360.0);
+        assert_eq!(settled.opacity, 1.0);
+
+        let mut reduced = GlassConfig::from_raw_props(&raw);
+        reduced.reduced_motion = true;
+        let mut snapped = GlassAnimState::default();
+        assert!(!snapped.step_with_morph(&reduced, bounds, None, now));
+        assert!(!snapped.morph_active);
+
+        let top_start_raw = HashMap::from([(
+            "morphFrom".to_string(),
+            serde_json::json!({
+                "width": 120.0,
+                "height": 40.0,
+                "anchor": "top-start",
+            }),
+        )]);
+        let top_start_cfg = GlassConfig::from_raw_props(&top_start_raw);
+        let mut top_start_anim = GlassAnimState::default();
+        assert!(top_start_anim.step_with_morph(&top_start_cfg, bounds, None, now));
+        let top_start_prim = build_liquid_glass_primitive(
+            2,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &top_start_cfg,
+            &top_start_anim,
+            &registry,
+        );
+        assert_eq!(top_start_prim.body_bounds.origin.x.0, 100.0 * 2.0);
+        assert_eq!(top_start_prim.body_bounds.origin.y.0, 200.0 * 2.0);
+
+        let bottom_end_raw = HashMap::from([(
+            "morphFrom".to_string(),
+            serde_json::json!({
+                "width": 120.0,
+                "height": 40.0,
+                "anchor": "bottom-end",
+            }),
+        )]);
+        let bottom_end_cfg = GlassConfig::from_raw_props(&bottom_end_raw);
+        let mut bottom_end_anim = GlassAnimState::default();
+        assert!(bottom_end_anim.step_with_morph(&bottom_end_cfg, bounds, None, now));
+        let bottom_end_prim = build_liquid_glass_primitive(
+            3,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &bottom_end_cfg,
+            &bottom_end_anim,
+            &registry,
+        );
+        assert_eq!(
+            bottom_end_prim.body_bounds.origin.x.0,
+            (100.0 + 288.0 - 120.0) * 2.0
+        );
+        assert_eq!(
+            bottom_end_prim.body_bounds.origin.y.0,
+            (200.0 + 180.0 - 40.0) * 2.0
+        );
+    }
+
+    #[test]
+    fn transient_cohesion_peaks_mid_morph_and_drops_to_zero_when_settled() {
+        let registry: SharedGlassRegistry = Default::default();
+        let trigger_bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(100.0)),
+            size: gpui::size(gpui::px(200.0), gpui::px(40.0)),
+        };
+        let popup_bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(148.0)),
+            size: gpui::size(gpui::px(200.0), gpui::px(160.0)),
+        };
+        let trigger_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(48.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("select-grp")),
+        ]));
+        let popup_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(48.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("select-grp")),
+            ("cohesionMode".to_string(), serde_json::json!("transient")),
+            (
+                "morphFrom".to_string(),
+                serde_json::json!({
+                    "width": 200.0,
+                    "height": 40.0,
+                    "offsetY": -48.0,
+                    "radius": 20.0,
+                    "anchor": "top-start"
+                }),
+            ),
+        ]));
+        let mut popup_anim = GlassAnimState::default();
+        let trigger_anim = GlassAnimState::default();
+        let now = web_time::Instant::now();
+        popup_anim.step_with_morph(&popup_cfg, popup_bounds, None, now);
+
+        let mut max_mid_softness_css = 0.0f32;
+        for frame in 1..200 {
+            let t = now + std::time::Duration::from_millis(frame * 16);
+            let _ = build_liquid_glass_primitive(
+                10,
+                trigger_bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                2.0,
+                1.0,
+                None,
+                &trigger_cfg,
+                &trigger_anim,
+                &registry,
+            );
+            let moving = popup_anim.step_with_morph(&popup_cfg, popup_bounds, None, t);
+            let p_prim = build_liquid_glass_primitive(
+                11,
+                popup_bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                2.0,
+                1.0,
+                None,
+                &popup_cfg,
+                &popup_anim,
+                &registry,
+            );
+            if p_prim.near_count > 0 {
+                let unit_css = p_prim.metrics[0] / 2.0;
+                max_mid_softness_css = max_mid_softness_css.max(p_prim.near_shape[0][2] * unit_css);
+            }
+            registry.borrow_mut().finish_frame();
+            if !moving {
+                break;
+            }
+        }
+        assert!(
+            max_mid_softness_css > 24.0,
+            "transient cohesion must open a thick liquid bridge mid-morph across 8px gap (got {max_mid_softness_css})"
+        );
+        assert!(!popup_anim.morph_active);
+
+        let settled_trigger = build_liquid_glass_primitive(
+            10,
+            trigger_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &trigger_cfg,
+            &trigger_anim,
+            &registry,
+        );
+        let settled_popup = build_liquid_glass_primitive(
+            11,
+            popup_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &popup_cfg,
+            &popup_anim,
+            &registry,
+        );
+        assert_eq!(settled_trigger.near_count, 0);
+        assert_eq!(settled_popup.near_count, 0);
+    }
+
+    #[test]
+    fn droplet_anim_merges_and_splits_continuously_with_zero_idle_pinch() {
+        let registry: SharedGlassRegistry = Default::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(40.0)),
+            size: gpui::size(gpui::px(140.0), gpui::px(40.0)),
+        };
+        let idle_cfg = GlassConfig::from_raw_props(&HashMap::from([(
+            "droplets".to_string(),
+            serde_json::json!([{ "x": 95.0, "y": 0.0, "radius": 17.0, "softness": 36.0 }]),
+        )]));
+        let merged_cfg = GlassConfig::default();
+
+        let mut anim = GlassAnimState::default();
+        let now = web_time::Instant::now();
+        anim.step_with_morph(&idle_cfg, bounds, None, now);
+        let idle_prim = build_liquid_glass_primitive(
+            20,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &idle_cfg,
+            &anim,
+            &registry,
+        );
+        assert_eq!(idle_prim.near_count, 1);
+        assert_eq!(
+            idle_prim.near_shape[0][2], 0.0,
+            "resting detached droplet must have zero idle pinch softness"
+        );
+
+        let mut mid_softness_css = 0.0f32;
+        let mut saw_mid_slide = false;
+        for frame in 1..60 {
+            let t = now + std::time::Duration::from_millis(frame * 16);
+            let moving = anim.step_with_morph(&merged_cfg, bounds, None, t);
+            let p = build_liquid_glass_primitive(
+                20,
+                bounds,
+                gpui::size(gpui::px(800.0), gpui::px(600.0)),
+                2.0,
+                1.0,
+                None,
+                &merged_cfg,
+                &anim,
+                &registry,
+            );
+            if p.near_count > 0 {
+                saw_mid_slide = true;
+                let unit_css = p.metrics[0] / 2.0;
+                mid_softness_css = mid_softness_css.max(p.near_shape[0][2] * unit_css);
+            }
+            if !moving {
+                break;
+            }
+        }
+        assert!(
+            saw_mid_slide,
+            "removed droplet must continue sliding inward across frames"
+        );
+        assert!(
+            mid_softness_css >= 22.0,
+            "merging droplet must open a thick liquid neck while sliding into pill (got {mid_softness_css})"
+        );
+        assert!(anim.droplet_anim.is_empty());
+    }
+
+    #[test]
+    fn closing_morph_spawns_on_unmount_and_shrinks_cleanly_to_anchor() {
+        let mut reg = GlassRegistryState::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(120.0)),
+            size: gpui::size(gpui::px(240.0), gpui::px(180.0)),
+        };
+        let cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(48.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("pop-close")),
+            ("cohesionMode".to_string(), serde_json::json!("transient")),
+            (
+                "morphFrom".to_string(),
+                serde_json::json!({
+                    "width": 200.0,
+                    "height": 40.0,
+                    "offsetY": -48.0,
+                    "radius": 20.0,
+                    "anchor": "top-start"
+                }),
+            ),
+        ]));
+        reg.curr_morphs.push(MorphSnapshot {
+            id: 77,
+            cohesion_group: Some("pop-close".to_string()),
+            base_bounds_css: bounds,
+            base_opacity: 1.0,
+            config: cfg,
+            style: None,
+            morph_x: SpringState::new(0.0),
+            morph_y: SpringState::new(0.0),
+            morph_w: SpringState::new(240.0),
+            morph_h: SpringState::new(180.0),
+            morph_r: SpringState::new(22.0),
+            morph_alpha: SpringState::new(1.0),
+            grow_spring: SpringState::new(1.0),
+            bridge_spring: SpringState::new(0.0),
+            resolved_anchor: None,
+        });
+        let now = web_time::Instant::now();
+        let initial = reg.advance_morphs(now);
+        assert!(initial.is_empty());
+
+        // Frame after unmount: curr_morphs is empty -> ClosingGlassMorph spawns and begins shrinking.
+        let mut active = reg.advance_morphs(now + std::time::Duration::from_millis(16));
+        assert_eq!(active.len(), 1);
+        assert!(active[0].morph_h.value < 180.0);
+        assert!(active[0].morph_alpha.value >= 0.99);
+
+        let mut max_bridge = 0.0f32;
+        for frame in 2..120 {
+            reg.closing_morphs = active;
+            active = reg.advance_morphs(now + std::time::Duration::from_millis(frame * 16));
+            if let Some(cm) = active.first() {
+                max_bridge = max_bridge.max(cm.bridge_spring.value);
+            }
+            if active.is_empty() {
+                break;
+            }
+        }
+        assert!(
+            max_bridge > 0.3,
+            "closing morph must re-engage transient liquid bridge mid-close (got {max_bridge})"
+        );
+        assert!(active.is_empty(), "closing morph must settle and drop cleanly");
+    }
+
+    #[test]
+    fn animate_bounds_springs_size_change_and_pulse_kicks_swell() {
+        let mut anim = GlassAnimState::default();
+        let now = web_time::Instant::now();
+        let cfg1 = GlassConfig::from_raw_props(&HashMap::from([
+            ("animateBounds".to_string(), serde_json::json!(true)),
+            ("pulse".to_string(), serde_json::json!(1.0)),
+        ]));
+        let cfg2 = GlassConfig::from_raw_props(&HashMap::from([
+            ("animateBounds".to_string(), serde_json::json!(true)),
+            ("pulse".to_string(), serde_json::json!(2.0)),
+        ]));
+        let b_small = Bounds {
+            origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(52.0)),
+        };
+        let b_large = Bounds {
+            origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            size: gpui::size(gpui::px(280.0), gpui::px(140.0)),
+        };
+        assert!(!anim.step_with_morph(&cfg1, b_small, None, now));
+        assert!(!anim.bounds_anim_active);
+
+        assert!(anim.step_with_morph(
+            &cfg2,
+            b_large,
+            None,
+            now + std::time::Duration::from_millis(16)
+        ));
+        assert!(anim.bounds_anim_active);
+        assert!(anim.bounds_w.value < 280.0 && anim.bounds_h.value < 140.0);
+        assert!(anim.press_spring.velocity > 0.0);
+    }
+
+    #[test]
+    fn morph_modes_differentiate_grow_morph_stretch_live_anchor_and_quick_tempo() {
+        let registry: SharedGlassRegistry = Default::default();
+        let trigger_bounds = Bounds {
+            origin: gpui::point(gpui::px(80.0), gpui::px(120.0)),
+            size: gpui::size(gpui::px(140.0), gpui::px(40.0)),
+        };
+        let popup_bounds = Bounds {
+            origin: gpui::point(gpui::px(80.0), gpui::px(168.0)),
+            size: gpui::size(gpui::px(260.0), gpui::px(180.0)),
+        };
+        // Register a live trigger with cohesion=0 (like GlassPopoverTrigger) -> lookup must still find it.
+        let trigger_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(0.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("mode-grp")),
+        ]));
+        let trigger_anim = GlassAnimState::default();
+        let _ = build_liquid_glass_primitive(
+            100,
+            trigger_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &trigger_cfg,
+            &trigger_anim,
+            &registry,
+        );
+
+        // Morph mode starts at trigger rect cleanly with zero neighbor cohesion seam.
+        let morph_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(0.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("mode-grp")),
+            ("morphFrom".to_string(), serde_json::json!({ "mode": "morph" })),
+        ]));
+        let mut morph_anim = GlassAnimState {
+            owner_id: 101,
+            content_opacity: 1.0,
+            ..Default::default()
+        };
+        let now = web_time::Instant::now();
+        morph_anim.step_with_morph_in_registry(&morph_cfg, popup_bounds, None, Some(&registry), now);
+        assert_eq!(morph_anim.content_opacity, 0.0);
+        let m_init = build_liquid_glass_primitive(
+            101,
+            popup_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &morph_cfg,
+            &morph_anim,
+            &registry,
+        );
+        assert_eq!(m_init.body_bounds.origin.y.0, 120.0 * 2.0);
+        assert_eq!(m_init.body_bounds.size.width.0, 140.0 * 2.0);
+        assert_eq!(m_init.near_count, 0);
+
+        // Grow mode leads vertically along the popup axis before widening horizontally.
+        let grow_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(36.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("mode-grp")),
+            ("cohesionMode".to_string(), serde_json::json!("transient")),
+            ("morphFrom".to_string(), serde_json::json!({ "mode": "grow" })),
+        ]));
+        let mut grow_anim = GlassAnimState {
+            owner_id: 102,
+            content_opacity: 1.0,
+            ..Default::default()
+        };
+        grow_anim.step_with_morph_in_registry(&grow_cfg, popup_bounds, None, Some(&registry), now);
+        grow_anim.step_with_morph_in_registry(
+            &grow_cfg,
+            popup_bounds,
+            None,
+            Some(&registry),
+            now + std::time::Duration::from_millis(64),
+        );
+        let h_frac = (grow_anim.morph_h.value - 40.0) / (180.0 - 40.0);
+        let w_frac = (grow_anim.morph_w.value - 140.0) / (260.0 - 140.0);
+        assert!(
+            h_frac > w_frac,
+            "grow mode vertical axis must lead horizontal axis (h_frac={h_frac}, w_frac={w_frac})"
+        );
+        grow_anim.step_with_morph_in_registry(
+            &grow_cfg,
+            popup_bounds,
+            None,
+            Some(&registry),
+            now + std::time::Duration::from_millis(128),
+        );
+        assert!(grow_anim.content_opacity > 0.0);
+
+        // Quick tempo settles significantly faster than default tempo.
+        let default_stretch = GlassConfig::from_raw_props(&HashMap::from([(
+            "morphFrom".to_string(),
+            serde_json::json!({ "mode": "stretch", "width": 200.0, "height": 40.0, "offsetY": -52.0, "anchor": "top-start" }),
+        )]));
+        let quick_stretch = GlassConfig::from_raw_props(&HashMap::from([
+            ("tempo".to_string(), serde_json::json!("quick")),
+            (
+                "morphFrom".to_string(),
+                serde_json::json!({ "mode": "stretch", "width": 200.0, "height": 40.0, "offsetY": -52.0, "anchor": "top-start" }),
+            ),
+        ]));
+        let mut a_def = GlassAnimState::default();
+        let mut a_qck = GlassAnimState::default();
+        a_def.step_with_morph(&default_stretch, popup_bounds, None, now);
+        a_qck.step_with_morph(&quick_stretch, popup_bounds, None, now);
+        let mut f_def = 0;
+        let mut f_qck = 0;
+        for f in 1..200 {
+            let t = now + std::time::Duration::from_millis(f * 16);
+            if a_def.morph_active {
+                a_def.step_with_morph(&default_stretch, popup_bounds, None, t);
+                f_def = f;
+            }
+            if a_qck.morph_active {
+                a_qck.step_with_morph(&quick_stretch, popup_bounds, None, t);
+                f_qck = f;
+            }
+        }
+        assert!(
+            f_qck < f_def,
+            "quick tempo must settle faster than default tempo (quick={f_qck}, default={f_def})"
+        );
+    }
+
+    #[test]
+    fn transient_popup_never_contaminates_static_trigger_while_shielding_itself() {
+        let registry: SharedGlassRegistry = Default::default();
+        let trigger_bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(200.0)),
+            size: gpui::size(gpui::px(320.0), gpui::px(48.0)),
+        };
+        let popup_bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(244.0)),
+            size: gpui::size(gpui::px(320.0), gpui::px(180.0)),
+        };
+        let trigger_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(48.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("search-1")),
+        ]));
+        let popup_cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(48.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("search-1")),
+            ("cohesionMode".to_string(), serde_json::json!("transient")),
+            ("morphFrom".to_string(), serde_json::json!({ "mode": "stretch" })),
+        ]));
+
+        let now = web_time::Instant::now();
+        let trigger_anim = GlassAnimState::default();
+        let mut popup_anim = GlassAnimState::default();
+        popup_anim.step_with_morph_in_registry(&popup_cfg, popup_bounds, None, Some(&registry), now);
+        // Settled transient bridge still keeps trigger shield active while morph_active = true.
+        popup_anim.bridge_spring = SpringState::new(0.0);
+
+        let popup_prim = build_liquid_glass_primitive(
+            202,
+            popup_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &popup_cfg,
+            &popup_anim,
+            &registry,
+        );
+        // Next frame: trigger evaluates against prev/curr frame containing overlapping popup.
+        let trigger_prim = build_liquid_glass_primitive(
+            201,
+            trigger_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &trigger_cfg,
+            &trigger_anim,
+            &registry,
+        );
+        assert_eq!(
+            trigger_prim.near_count, 0,
+            "overlapping transient popup must not trigger cutout on static search bar"
+        );
+
+        let popup_prim_2 = build_liquid_glass_primitive(
+            202,
+            popup_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &popup_cfg,
+            &popup_anim,
+            &registry,
+        );
+        assert_eq!(
+            popup_prim_2.near_count, 1,
+            "transient popup must keep zero-bridge trigger cutout shield during stretch morph"
+        );
+        assert_ne!(
+            popup_prim_2.flags & gpui::LiquidGlass::flag_near_sibling(0),
+            0
+        );
+        let _ = popup_prim;
+    }
+
+    #[test]
+    fn inertial_lens_travel_stretches_lifts_and_settles_cleanly() {
+        let mut cfg = GlassConfig::from_raw_props(&HashMap::from([
+            ("bezelZoom".to_string(), serde_json::json!(1.05)),
+            ("motionPosition".to_string(), serde_json::json!({ "x": 0.0, "y": 0.0 })),
+        ]));
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            size: gpui::size(gpui::px(100.0), gpui::px(36.0)),
+        };
+        let mut anim = GlassAnimState::default();
+        let t0 = web_time::Instant::now();
+        anim.step(&cfg, t0);
+        cfg.motion_position = Some([220.0, 0.0]);
+        anim.step(&cfg, t0 + std::time::Duration::from_millis(32));
+
+        let prim = build_liquid_glass_primitive(
+            301,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &cfg,
+            &anim,
+            &Default::default(),
+        );
+        let width_scale = prim.body_bounds.size.width.0 / (100.0 * 2.0);
+        assert!(
+            width_scale > 1.06,
+            "expected inertial velocity stretch > 6%, got {width_scale}"
+        );
+        assert!(
+            prim.bezel_params[2] > 1.12,
+            "expected travel flight magnification, got {}",
+            prim.bezel_params[2]
+        );
+
+        let mut settled = false;
+        for step in 3..=120 {
+            if !anim.step(&cfg, t0 + std::time::Duration::from_millis(step * 16)) {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "LENS_TRAVEL spring must settle to idle cleanly");
+    }
+
+    #[test]
+    fn vertical_droplets_bud_downward_and_match_spatially_without_teleporting() {
+        let cfg_pills = GlassConfig::from_raw_props(&HashMap::from([(
+            "droplets".to_string(),
+            serde_json::json!([
+                { "x": -120.0, "y": 47.0, "hx": 36.0, "hy": 15.0, "cornerRadius": 15.0, "softness": 22.0 },
+                { "x": -40.0, "y": 47.0, "hx": 36.0, "hy": 15.0, "cornerRadius": 15.0, "softness": 22.0 }
+            ]),
+        )]));
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(40.0), gpui::px(200.0)),
+            size: gpui::size(gpui::px(320.0), gpui::px(48.0)),
+        };
+        let mut anim = GlassAnimState::default();
+        let t0 = web_time::Instant::now();
+        anim.step_with_morph(&cfg_pills, bounds, None, t0);
+        // Switch immediately to a right-side Clear droplet (typing into search):
+        // old vertical droplets must melt back (target=0) while Clear buds cleanly from progress=0.
+        let cfg_clear = GlassConfig::from_raw_props(&HashMap::from([(
+            "droplets".to_string(),
+            serde_json::json!([
+                { "x": 182.0, "y": 0.0, "hx": 16.0, "hy": 16.0, "cornerRadius": 16.0, "softness": 20.0 }
+            ]),
+        )]));
+        anim.step_with_morph(
+            &cfg_clear,
+            bounds,
+            None,
+            t0 + std::time::Duration::from_millis(32),
+        );
+        assert_eq!(anim.droplet_anim.len(), 3);
+        let clear = anim
+            .droplet_anim
+            .iter()
+            .find(|d| d.config.x > 100.0)
+            .expect("Clear droplet must spawn separately");
+        assert!(
+            clear.progress.value < 0.35,
+            "new Clear droplet must bud from 0 rather than teleporting from 1.0 (got {})",
+            clear.progress.value
+        );
+        let closing_count = anim.droplet_anim.iter().filter(|d| d.target == 0.0).count();
+        assert_eq!(closing_count, 2);
+
+        let prim = build_liquid_glass_primitive(
+            401,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &cfg_pills,
+            &anim,
+            &Default::default(),
+        );
+        // Active vertical droplet in anim[0] must emerge downward from bottom edge with bridge softness.
+        assert!(prim.near_shape[0][2] > 0.0);
+    }
+
+    #[test]
+    fn native_sweep_expands_refracting_wave_and_settles_to_zero_opacity() {
+        let cfg = GlassConfig::from_raw_props(&HashMap::from([
+            (
+                "sweep".to_string(),
+                serde_json::json!({
+                    "from": "center",
+                    "durationMs": 500.0,
+                    "atX": 180.0,
+                    "atY": 420.0
+                }),
+            ),
+            ("refract".to_string(), serde_json::json!(48.0)),
+            ("dispersion".to_string(), serde_json::json!(0.38)),
+        ]));
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            size: gpui::size(gpui::px(1000.0), gpui::px(700.0)),
+        };
+        let mut anim = GlassAnimState::default();
+        let t0 = web_time::Instant::now();
+        assert!(anim.step_with_morph(&cfg, bounds, None, t0));
+        assert!(anim.step_with_morph(
+            &cfg,
+            bounds,
+            None,
+            t0 + std::time::Duration::from_millis(50)
+        ));
+        let mid = build_liquid_glass_primitive(
+            501,
+            bounds,
+            gpui::size(gpui::px(1000.0), gpui::px(700.0)),
+            2.0,
+            0.25,
+            None,
+            &cfg,
+            &anim,
+            &Default::default(),
+        );
+        assert!(mid.body_bounds.size.width.0 > 84.0 * 2.0);
+        assert!(mid.opacity > 0.05);
+        assert_eq!(mid.shadow_params[0], 0.0);
+
+        for i in 2..=20 {
+            anim.step_with_morph(
+                &cfg,
+                bounds,
+                None,
+                t0 + std::time::Duration::from_millis(i * 50),
+            );
+        }
+        assert!(!anim.sweep_active);
+        let done = build_liquid_glass_primitive(
+            501,
+            bounds,
+            gpui::size(gpui::px(1000.0), gpui::px(700.0)),
+            2.0,
+            0.25,
+            None,
+            &cfg,
+            &anim,
+            &Default::default(),
+        );
+        assert_eq!(done.opacity, 0.0);
     }
 }

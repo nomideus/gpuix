@@ -5460,6 +5460,7 @@ impl gpui::Render for GpuixView {
                 .child(result)
                 .child(crate::custom_elements::glass::glass_frame_finish(
                     self.glass_registry.clone(),
+                    now,
                 ))
                 .children(
                     self.painted_frame

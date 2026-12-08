@@ -198,7 +198,7 @@ impl AnchoredElement {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(layer)
+                .child(gpui::div().size_0().child(layer))
                 .into_any_element(),
             (Side::Top, Alignment::End) => gpui::div()
                 .absolute()
@@ -222,7 +222,7 @@ impl AnchoredElement {
                 .h_full()
                 .flex()
                 .items_center()
-                .child(layer)
+                .child(gpui::div().size_0().child(layer))
                 .into_any_element(),
             (Side::Right, Alignment::End) => gpui::div()
                 .absolute()
@@ -246,7 +246,7 @@ impl AnchoredElement {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(layer)
+                .child(gpui::div().size_0().child(layer))
                 .into_any_element(),
             (Side::Bottom, Alignment::End) => gpui::div()
                 .absolute()
@@ -270,7 +270,7 @@ impl AnchoredElement {
                 .h_full()
                 .flex()
                 .items_center()
-                .child(layer)
+                .child(gpui::div().size_0().child(layer))
                 .into_any_element(),
             (Side::Left, Alignment::End) => gpui::div()
                 .absolute()

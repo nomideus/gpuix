@@ -240,6 +240,8 @@ export const GlassMenuTrigger = forwardRef<PublicInstance, GlassMenuTriggerProps
       <GlassButton
         ref={ref}
         size="lg"
+        cohesion={36}
+        cohesionGroup={popup.cohesionGroup}
         {...props}
         aria-expanded={popup.open}
         onMouseDown={handleMouseDown}
@@ -948,7 +950,7 @@ export const GlassMenuSubContent = forwardRef<PublicInstance, GlassMenuSubConten
     {
       side = "right",
       align = "start",
-      sideOffset = 6,
+      sideOffset = 8,
       tint,
       blur,
       optics,

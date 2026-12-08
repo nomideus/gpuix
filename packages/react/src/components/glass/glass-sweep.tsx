@@ -59,21 +59,78 @@ export function GlassSweepHost(): ReactElement | null {
 
   const vw = Math.max(320, windowSize.width || 1000)
   const vh = Math.max(240, windowSize.height || 720)
-  const bandW = state.bandWidth
-  const p = state.phase === "sweep" ? state.progress : state.pullProgress * 0.14
   const primary = state.colors[1] ?? "#0a6cff"
   const highlight = state.colors[2] ?? "#5aa9ff"
-  const alpha = state.phase === "gather" ? 0.22 : Math.max(0.08, Math.sin(Math.min(1, p) * Math.PI) * 0.42)
 
+  if (state.phase === "sweep") {
+    return (
+      <anchored
+        fill="window"
+        deferred
+        priority={6}
+        occlude={false}
+        style={{
+          pointerEvents: "none",
+          backgroundColor: "transparent",
+        }}
+      >
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+          }}
+        >
+          <GlassLayer
+            defaults={GLASS_OPTICS_PRESETS.sweep}
+            variant="clear"
+            material="clear"
+            bendMode="bezel"
+            bezelDepth={56}
+            bezelZoom={1}
+            refract={36}
+            dispersion={0.42}
+            blur={0}
+            blurMix={0}
+            frost={0}
+            rim={1.5}
+            tintColor={primary}
+            tintAlpha={0.1}
+            borderColor={highlight}
+            shadowFlush
+            sweep={{
+              from: state.from,
+              durationMs: state.duration,
+              atX: state.at?.x,
+              atY: state.at?.y,
+              bandWidth: Math.min(state.bandWidth, 160),
+            }}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: vw,
+              height: vh,
+              pointerEvents: "none",
+            }}
+          />
+        </div>
+      </anchored>
+    )
+  }
+
+  // Gather / pull phase: compact optical orb/strip right at the origin (< 0.2ms GPU cost).
+  const pull = state.pullProgress
+  const alpha = state.phase === "gather" ? 0.26 : Math.max(0.1, pull * 0.24)
   let left = 0
   let top = 0
   let width = vw
-  let height = bandW
-  let borderRadius = 32
+  let height = 72
+  let borderRadius = 36
 
   if (state.from === "center") {
-    const maxDim = Math.hypot(vw, vh)
-    const size = Math.max(72, p * maxDim)
+    const size = 84 + pull * 36
     const cx = state.at?.x ?? vw * 0.5
     const cy = state.at?.y ?? vh * 0.5
     left = cx - size * 0.5
@@ -82,23 +139,17 @@ export function GlassSweepHost(): ReactElement | null {
     height = size
     borderRadius = GLASS_RADII.pill
   } else if (state.from === "bottom") {
-    top = vh - bandW * 0.4 - p * (vh + bandW)
-    width = vw
-    height = bandW
+    top = vh - 64
   } else if (state.from === "left") {
-    left = -bandW * 0.6 + p * (vw + bandW)
-    top = 0
-    width = bandW
+    left = -16
+    width = 72
     height = vh
   } else if (state.from === "right") {
-    left = vw - bandW * 0.4 - p * (vw + bandW)
-    top = 0
-    width = bandW
+    left = vw - 56
+    width = 72
     height = vh
   } else {
-    top = -bandW * 0.6 + p * (vh + bandW)
-    width = vw
-    height = bandW
+    top = -16
   }
 
   return (
@@ -125,12 +176,18 @@ export function GlassSweepHost(): ReactElement | null {
           variant="clear"
           material="clear"
           bendMode="radial"
-          refract={state.refract}
-          blur={state.blur}
+          refract={Math.min(state.refract, 28)}
+          blur={Math.min(state.blur, 6)}
           tintColor={primary}
           tintAlpha={alpha}
           borderColor={highlight}
           shadowFlush
+          morphFrom={{
+            mode: "morph",
+            scaleX: 0.45,
+            scaleY: 0.45,
+            anchor: "center",
+          }}
           style={{
             position: "absolute",
             left,

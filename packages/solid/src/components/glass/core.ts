@@ -51,6 +51,7 @@ import type {
 import type {
   GlassDroplet,
   GlassGroupProps,
+  GlassMorphFrom,
   GlassProps,
   HostProps,
   KeyEvent,
@@ -202,6 +203,13 @@ export function GlassProvider(props: GlassProviderProps): JSX.Element {
 
 // ── Layer ────────────────────────────────────────────────────────────
 
+export interface GlassPopupGroupContextValue {
+  readonly cohesionGroup: string
+  readonly opening: "stretch" | "morph" | "grow"
+}
+
+export const GlassPopupGroupContext = createContext<GlassPopupGroupContextValue>()
+
 export interface GlassLayerProps extends GlassProps {
   variant?: GlassLayerVariant
   /**
@@ -228,7 +236,7 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
       variant: local.variant,
       defaults: local.defaults,
       optics: local.optics,
-      explicit: { ...explicit },
+      explicit: { ...explicit, tempo: explicit.tempo ?? theme.tempo },
       surface: theme.surface,
     })
   )
@@ -238,10 +246,16 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
     // resolved props change.
     mergeProps(() => resolved().props, {
       get droplets() { return resolved().props.droplets },
+      get morphFrom() { return resolved().props.morphFrom },
       get blur() { return resolved().props.blur },
       get frost() { return resolved().props.frost },
       get cohesion() { return resolved().props.cohesion },
       get cohesionGroup() { return resolved().props.cohesionGroup },
+      get cohesionMode() { return resolved().props.cohesionMode },
+      get animateBounds() { return resolved().props.animateBounds },
+      get tempo() { return resolved().props.tempo },
+      get pulse() { return resolved().props.pulse },
+      get sweep() { return resolved().props.sweep },
       get reducedMotion() { return theme.reducedMotion || resolved().props.reducedMotion },
       get reducedTransparency() { return theme.reducedTransparency || resolved().props.reducedTransparency },
       get style() { return { borderRadius: resolved().radius, ...local.style } },
@@ -688,7 +702,12 @@ export function GlassLens(props: GlassLensProps): JSX.Element {
     get children() {
       return createComponent(motion.div, {
         get animate() { return { width: active()!.width, height: active()!.height } },
-        get transition() { return { duration: theme.reducedMotion || props.reducedMotion ? 0 : 0.2, ease: "easeOut" as const } },
+        get transition() {
+          return {
+            duration: theme.reducedMotion || props.reducedMotion ? 0 : 0.28,
+            ease: [0.22, 1.18, 0.36, 1] as [number, number, number, number],
+          }
+        },
         get style(): StyleDesc {
           const rect = active()!
           const list = state.listRect()
@@ -1358,6 +1377,7 @@ export function GlassDialogPortal(props: GlassDialogPortalProps): JSX.Element {
 export function GlassDialogBackdrop(props: GlassDialogBackdropProps): JSX.Element {
   const [local, rest] = splitProps(props, ["dim", "inline", "style", "onMouseDown"])
   const theme = useGlassTheme()
+  const resolvedTempo = useGlassTempo()
   const meta = useContext(GlassDialogMetaContext)
   return createComponent(
     DialogBackdrop,
@@ -1408,6 +1428,7 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
     "children",
   ])
   const theme = useGlassTheme()
+  const resolvedTempo = useGlassTempo()
   const meta = useContext(GlassDialogMetaContext)
   return createComponent(
     DialogPopup,
@@ -1445,6 +1466,11 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
           get blur() { return local.blur ?? 10.25 },
           get tintAlpha() { return local.tint },
           get optics() { return local.optics },
+          get morphFrom(): GlassMorphFrom | undefined {
+            return theme.reducedMotion
+              ? undefined
+              : { mode: "morph", scaleX: 0.86, scaleY: 0.82, offsetY: 14, radius: 34, anchor: "center" }
+          },
           get style(): StyleDesc {
             return {
               display: "flex",
@@ -1459,7 +1485,31 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
               ...local.surfaceStyle,
             }
           },
-          get children() { return local.children },
+          get children() {
+            return createComponent(motion.div, {
+              get initial() { return theme.reducedMotion ? false : { opacity: 0, top: 8 } },
+              animate: { opacity: 1, top: 0 },
+              get transition() {
+                return {
+                  duration: theme.reducedMotion
+                    ? 0
+                    : glassDurationMs(180, QUICK.swapMs, resolvedTempo()) / 1000,
+                  delay: theme.reducedMotion ? 0 : 0.04,
+                  ease: "easeOut" as const,
+                }
+              },
+              get style(): StyleDesc {
+                return {
+                  position: "relative",
+                  display: "flex",
+                  flexDirection: "column",
+                  width: "100%",
+                  gap: local.surfaceStyle?.gap ?? 14,
+                }
+              },
+              get children() { return local.children },
+            })
+          },
         })
       },
     })
@@ -1606,6 +1656,7 @@ export function GlassDialogClose(props: GlassDialogCloseProps): JSX.Element {
     "children",
   ])
   const theme = useGlassTheme()
+  const resolvedTempo = useGlassTempo()
   const meta = useContext(GlassDialogMetaContext)
   const [pending, setPending] = createSignal(false)
   let running = false

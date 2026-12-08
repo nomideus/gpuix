@@ -162,6 +162,11 @@ export function FloatingLayer(props: FloatingContentProps): JSX.Element {
     deferred: true,
     priority: 1,
     occlude: props.style?.pointerEvents !== "none",
+    get style() {
+      return props.style?.backgroundColor === "transparent"
+        ? { backgroundColor: "transparent" }
+        : undefined
+    },
     get children() {
       return jsx("div", {
         ...props,
