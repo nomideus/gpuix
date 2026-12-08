@@ -463,6 +463,12 @@ export declare class TestGpuixRenderer {
    */
   captureScreenshot(path: string): void
   /**
+   * Render the current frame `count` times on the GPU and read each one back,
+   * without encoding it, and return the mean milliseconds per frame. The same
+   * path as `capture_screenshot`, for frame-cost measurements.
+   */
+  renderFrames(count: number): number
+  /**
    * Return and clear all collected events since the last drain.
    * Events are collected synchronously — no event loop queuing.
    */

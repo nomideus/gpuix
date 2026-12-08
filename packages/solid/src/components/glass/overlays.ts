@@ -286,8 +286,8 @@ export function GlassToaster(props: GlassToasterProps): JSX.Element {
                           }) as unknown as JSX.Element
                         }
                         return createComponent(GlassToast, {
-                          get tint() { return props.tint ?? 0.6 },
-                          get blur() { return props.blur ?? 10.25 },
+                          get tint() { return props.tint },
+                          get blur() { return props.blur },
                           get optics() { return props.optics },
                           get cohesion() { return gathered() && visibleIds().length > 1 ? 10 : 0 },
                           get cohesionGroup() {
@@ -399,10 +399,10 @@ export function GlassToast(props: GlassToastProps): JSX.Element {
   return createComponent(GlassLayer, {
     defaults: GLASS_OPTICS_PRESETS.toast,
     variant: "card",
-    material: "clear",
+    material: "tinted",
     bendMode: "radial",
-    get tintAlpha() { return props.tint ?? 0.6 },
-    get blur() { return props.blur ?? 10.25 },
+    get tintAlpha() { return props.tint },
+    get blur() { return props.blur },
     get optics() { return props.optics },
     get cohesion() { return props.cohesion },
     get cohesionGroup() { return props.cohesionGroup },

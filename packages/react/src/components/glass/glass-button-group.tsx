@@ -159,7 +159,7 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
 
     const metrics = GROUP_METRICS[size]
     const defaultTintAlpha =
-      material === "tinted" ? tint ?? 0.6 : tint ?? 0.08
+      material === "tinted" ? tint ?? surface.tintedAlpha : tint ?? 0.04
 
     return (
       <GlassButtonGroupContext.Provider value={contextValue}>

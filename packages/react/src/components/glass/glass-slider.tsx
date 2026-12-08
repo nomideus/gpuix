@@ -97,7 +97,13 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
 
     const handleLayout = useCallback((event: EventPayload) => {
       if (typeof event.x === "number" && typeof event.width === "number") {
-        setTrackLayout({ x: event.x, width: event.width })
+        const nextX = event.x
+        const nextWidth = event.width
+        setTrackLayout((prev) =>
+          prev && Math.abs(prev.x - nextX) < 0.5 && Math.abs(prev.width - nextWidth) < 0.5
+            ? prev
+            : { x: nextX, width: nextWidth }
+        )
       }
     }, [])
 

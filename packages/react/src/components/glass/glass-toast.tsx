@@ -95,8 +95,8 @@ export function GlassToaster({
   labels,
   offset = 16,
   "aria-label": ariaLabel = "Notifications",
-  tint = 0.6,
-  blur = 10.25,
+  tint,
+  blur,
   optics,
   children,
 }: GlassToasterProps): ReactElement | null {
@@ -256,8 +256,8 @@ export interface GlassToastProps {
 
 export function GlassToast({
   icon,
-  tint = 0.6,
-  blur = 10.25,
+  tint,
+  blur,
   optics,
   cohesion,
   cohesionGroup,
@@ -275,7 +275,7 @@ export function GlassToast({
     <GlassLayer
       defaults={GLASS_OPTICS_PRESETS.toast}
       variant="card"
-      material="clear"
+      material="tinted"
       bendMode="radial"
       tintAlpha={tint}
       blur={blur}

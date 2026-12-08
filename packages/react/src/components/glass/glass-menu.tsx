@@ -774,7 +774,7 @@ export function GlassMenuShortcut({
 }: Props): ReactElement {
   const { surface } = useGlassTheme()
   return (
-    <div {...props} style={{ marginLeft: "auto" as unknown as number, ...style }}>
+    <div {...props} style={{ marginLeft: 12, ...style }}>
       {typeof children === "string" || typeof children === "number" ? (
         <text style={{ color: surface.mutedTextColor, fontSize: 11, fontWeight: "500" }}>
           {String(children)}

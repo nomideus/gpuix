@@ -214,7 +214,11 @@ export const GlassPopupAnchor = forwardRef<PublicInstance, GlassPopupAnchorProps
           ref={ref}
           {...props}
           onLayout={(event: EventPayload) => {
-            if (typeof event.width === "number" && typeof event.height === "number") {
+            if (
+              (popup.matchWidth || popup.opening === "morph") &&
+              typeof event.width === "number" &&
+              typeof event.height === "number"
+            ) {
               popup.setAnchorSize(event.width, event.height)
             }
             onLayout?.(event)
@@ -442,7 +446,7 @@ export function GlassPopupText({
 }: GlassPopupTextProps): ReactElement {
   const { surface, reducedMotion } = useGlassTheme()
   const resolvedTempo = useGlassTempo(tempo)
-  const durationSec = reducedMotion ? 0 : glassDurationMs(360, QUICK.swapMs, resolvedTempo) / 1000
+  const durationSec = reducedMotion ? 0 : glassDurationMs(180, QUICK.swapMs, resolvedTempo) / 1000
 
   return (
     <motion.div

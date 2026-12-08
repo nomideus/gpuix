@@ -225,7 +225,11 @@ export function GlassPopupAnchor(props: GlassPopupAnchorProps): JSX.Element {
         mergeProps(rest, {
           ref(el: HostElement) { local.ref?.(el) },
           onLayout(event: EventPayload & { width?: number; height?: number }) {
-            if (typeof event.width === "number" && typeof event.height === "number") {
+            if (
+              (local.popup.matchWidth || local.popup.opening === "morph") &&
+              typeof event.width === "number" &&
+              typeof event.height === "number"
+            ) {
               local.popup.setAnchorSize(event.width, event.height)
             }
             local.onLayout?.(event)
@@ -455,7 +459,7 @@ export function GlassPopupText(props: HostProps & {
         return {
           duration: theme.reducedMotion
             ? 0
-            : glassDurationMs(360, QUICK.swapMs, resolvedTempo()) / 1000,
+            : glassDurationMs(180, QUICK.swapMs, resolvedTempo()) / 1000,
           ease: "easeOut" as const,
         }
       },

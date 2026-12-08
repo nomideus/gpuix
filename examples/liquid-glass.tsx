@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import {
   Checkbox,
   GlassAccordion,
@@ -132,17 +132,308 @@ const SEARCH_LAYERS: GlassSearchLayer[] = [
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const GRID_ROWS = [96, 160, 224, 288, 384, 448, 512, 576, 640]
+
+const BackdropStripes = memo(function BackdropStripes({ dark }: { dark: boolean }) {
+  const stripes = dark ? DARK_STRIPES : LIGHT_STRIPES
+  const gridColor = dark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)"
+  const decoInk = dark ? "rgba(255, 255, 255, 0.22)" : "rgba(15, 23, 42, 0.18)"
+  return (
+    <>
+      <div
+        style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          display: "flex",
+          flexDirection: "row",
+        }}
+      >
+        {stripes.map((color) => (
+          <div
+            key={color}
+            style={{
+              flexGrow: 1,
+              height: "100%",
+              backgroundColor: color,
+            }}
+          />
+        ))}
+      </div>
+
+      {GRID_ROWS.map((top) => (
+        <div
+          key={top}
+          style={{
+            position: "absolute",
+            top,
+            left: 0,
+            right: 0,
+            height: 2,
+            backgroundColor: gridColor,
+          }}
+        />
+      ))}
+
+      <div
+        style={{
+          position: "absolute",
+          top: 320,
+          left: 0,
+          right: 0,
+          height: 22,
+          backgroundColor: "#fbbf24",
+          opacity: 0.9,
+        }}
+      />
+
+      <div
+        style={{
+          position: "absolute",
+          top: 235,
+          left: 460,
+          right: 24,
+          display: "flex",
+          flexDirection: "column",
+          gap: 6,
+          pointerEvents: "none",
+        }}
+      >
+        <text style={{ fontSize: 42, fontWeight: "700", color: decoInk }}>
+          LIQUID GLASS
+        </text>
+        <text style={{ fontSize: 16, fontWeight: "700", color: decoInk }}>
+          OPTICS · REFRACTION · 120HZ
+        </text>
+      </div>
+    </>
+  )
+})
+
+const PreviewLensCard = memo(function PreviewLensCard({
+  material,
+  blur,
+  refract,
+  dispersion,
+  ink,
+  resetSeq,
+}: {
+  material: GlassMaterial
+  blur: number
+  refract: number
+  dispersion: number
+  ink: string
+  resetSeq: number
+}) {
+  const [lensOffset, setLensOffset] = useState({ x: 0, y: 0 })
+  const lensDragRef = useRef<{
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+  } | null>(null)
+
+  useEffect(() => {
+    if (resetSeq > 0) {
+      setLensOffset({ x: 0, y: 0 })
+    }
+  }, [resetSeq])
+
+  return (
+    <GlassLayer
+      material={material}
+      bendMode="edge"
+      bevel={28}
+      magnify={0.05}
+      blur={blur}
+      frost={
+        material === "tinted"
+          ? Math.min(0.22, blur / 80 + 0.08)
+          : blur > 0
+            ? Math.min(0.06, blur / 300)
+            : 0
+      }
+      refract={refract}
+      dispersion={dispersion / 100}
+      interactive
+      cursorLight
+      pull={0}
+      pressScale={0.03}
+      pressGlow={0.22}
+      onMouseDown={(event) => {
+        if (event.button !== 0 || typeof event.x !== "number" || typeof event.y !== "number") return
+        lensDragRef.current = {
+          startX: event.x,
+          startY: event.y,
+          origX: lensOffset.x,
+          origY: lensOffset.y,
+        }
+      }}
+      onMouseMove={(event) => {
+        const drag = lensDragRef.current
+        if (!drag || typeof event.x !== "number" || typeof event.y !== "number") return
+        const nx = Math.max(-160, Math.min(120, drag.origX + (event.x - drag.startX)))
+        const ny = Math.max(-100, Math.min(100, drag.origY + (event.y - drag.startY)))
+        setLensOffset({ x: nx, y: ny })
+      }}
+      onMouseUp={() => {
+        lensDragRef.current = null
+      }}
+      style={{
+        position: "relative",
+        left: lensOffset.x,
+        top: lensOffset.y,
+        flexGrow: 1,
+        minHeight: 340,
+        borderRadius: 32,
+        cursor: "grab",
+        userSelect: "none",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 12,
+      }}
+    >
+      <text style={{ fontSize: 18, fontWeight: "700", color: ink }}>
+        Interactive Preview Lens
+      </text>
+      <text style={{ fontSize: 12, color: ink, opacity: 0.75 }}>
+        Drag me across the stripes
+      </text>
+      <GlassBadge speed={0}>REFRACTIVE</GlassBadge>
+    </GlassLayer>
+  )
+})
+
+const OpticsTabPanel = memo(function OpticsTabPanel({
+  material,
+  ink,
+  resetSeq,
+  onClearCounter,
+}: {
+  material: GlassMaterial
+  ink: string
+  resetSeq: number
+  onClearCounter: () => void
+}) {
+  const [blur, setBlur] = useState(3)
+  const [refract, setRefract] = useState(46)
+  const [dispersion, setDispersion] = useState(24)
+  const [rememberDevice, setRememberDevice] = useState(true)
+  const [sampleName, setSampleName] = useState("")
+  const [lensResetSeq, setLensResetSeq] = useState(0)
+
+  useEffect(() => {
+    if (resetSeq > 0) {
+      setBlur(3)
+      setRefract(46)
+      setDispersion(24)
+      setLensResetSeq((n) => n + 1)
+    }
+  }, [resetSeq])
+
+  const inputInvalid = sampleName.trim().length > 0 && sampleName.trim().length < 3
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "row",
+        gap: 18,
+        alignItems: "stretch",
+      }}
+    >
+      <GlassCard material={material} style={{ width: 410 }}>
+        <GlassCardHeader>
+          <GlassCardTitle>Live Optical Parameters</GlassCardTitle>
+          <GlassCardDescription>
+            Adjust GPU blur, edge refraction, dispersion, and base glass inputs.
+          </GlassCardDescription>
+        </GlassCardHeader>
+        <GlassCardContent>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <text style={{ fontSize: 13, color: ink }}>{`Frost Blur: ${blur}px`}</text>
+            <GlassRangeSlider
+              value={blur}
+              min={0}
+              max={36}
+              onValueChange={setBlur}
+              aria-label="Frost Blur"
+              style={{ width: 350 }}
+            />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <text style={{ fontSize: 13, color: ink }}>{`Edge Refraction: ${refract}`}</text>
+            <GlassRangeSlider
+              value={refract}
+              min={0}
+              max={70}
+              onValueChange={setRefract}
+              aria-label="Edge Refraction"
+              style={{ width: 350 }}
+            />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <text style={{ fontSize: 13, color: ink }}>
+              {`Dispersion: ${(dispersion / 100).toFixed(2)}`}
+            </text>
+            <GlassRangeSlider
+              value={dispersion}
+              min={0}
+              max={40}
+              onValueChange={setDispersion}
+              aria-label="Dispersion"
+              style={{ width: 350 }}
+            />
+          </div>
+          <Checkbox
+            checked={rememberDevice}
+            onCheckedChange={setRememberDevice}
+            label="Remember optical profile"
+            description="Keeps user preference across sessions"
+          />
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <GlassInput
+              value={sampleName}
+              onValueChange={setSampleName}
+              placeholder="Sample ID (min 3 chars)..."
+              invalid={inputInvalid}
+              style={{ width: 350 }}
+            />
+            <GlassInputError match={inputInvalid} hideAfter={0}>
+              Must be at least 3 characters
+            </GlassInputError>
+          </div>
+        </GlassCardContent>
+        <GlassCardFooter>
+          <GlassButton size="sm" onClick={onClearCounter}>
+            Clear Counter
+          </GlassButton>
+        </GlassCardFooter>
+      </GlassCard>
+
+      <PreviewLensCard
+        material={material}
+        blur={blur}
+        refract={refract}
+        dispersion={dispersion}
+        ink={ink}
+        resetSeq={lensResetSeq}
+      />
+    </div>
+  )
+})
+
 export function App() {
   const [appearance, setAppearance] = useState<GlassAppearance>("light")
   const [material, setMaterial] = useState<GlassMaterial>("clear")
   const [tempo, setTempo] = useState<GlassTempo>("default")
   const [activeTab, setActiveTab] = useState("optics")
-  const [blur, setBlur] = useState(18)
-  const [refract, setRefract] = useState(37)
-  const [dispersion, setDispersion] = useState(14)
+  const [opticsResetSeq, setOpticsResetSeq] = useState(0)
   const [count, setCount] = useState(0)
-  const [rememberDevice, setRememberDevice] = useState(true)
-  const [sampleName, setSampleName] = useState("")
   const [fabric, setFabric] = useState("cotton")
   const [autoSave, setAutoSave] = useState(true)
   const [lensQuality, setLensQuality] = useState("high")
@@ -152,10 +443,10 @@ export function App() {
     { x: number; y: number; width: number; height: number } | undefined
   >(undefined)
 
+  const handleClearCounter = useCallback(() => setCount(0), [])
+
   const dark = appearance === "dark"
   const ink = dark ? "#f8fafc" : "#0f172a"
-  const stripes = dark ? DARK_STRIPES : LIGHT_STRIPES
-  const inputInvalid = sampleName.trim().length > 0 && sampleName.trim().length < 3
 
   return (
     <GlassProvider appearance={appearance} tempo={tempo}>
@@ -171,40 +462,7 @@ export function App() {
         }}
       >
         {/* Colorful background stripes & warm horizon accent for optical refraction */}
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            display: "flex",
-            flexDirection: "row",
-          }}
-        >
-          {stripes.map((color) => (
-            <div
-              key={color}
-              style={{
-                flexGrow: 1,
-                height: "100%",
-                backgroundColor: color,
-              }}
-            />
-          ))}
-        </div>
-
-        <div
-          style={{
-            position: "absolute",
-            top: 320,
-            left: 0,
-            right: 0,
-            height: 22,
-            backgroundColor: "#fbbf24",
-            opacity: 0.9,
-          }}
-        />
+        <BackdropStripes dark={dark} />
 
         {/* Foreground interactive Liquid Glass showcase */}
         <GlassEffectContainer
@@ -299,8 +557,6 @@ export function App() {
           >
             <GlassButton
               variant={material === "tinted" ? "tinted" : "clear"}
-              cohesion={18}
-              cohesionGroup="toolbar"
               style={{ flexShrink: 0 }}
               onClick={() => setCount((c) => c + 1)}
             >
@@ -308,13 +564,7 @@ export function App() {
             </GlassButton>
             <GlassButton
               variant="prominent"
-              cohesion={18}
-              cohesionGroup="toolbar"
-              onClick={() => {
-                setBlur(18)
-                setRefract(37)
-                setDispersion(14)
-              }}
+              onClick={() => setOpticsResetSeq((n) => n + 1)}
             >
               Reset Optics
             </GlassButton>
@@ -361,109 +611,12 @@ export function App() {
             </GlassTabList>
 
             <GlassTabPanel value="optics">
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  gap: 18,
-                  alignItems: "stretch",
-                }}
-              >
-                <GlassCard material={material} style={{ width: 410 }}>
-                  <GlassCardHeader>
-                    <GlassCardTitle>Live Optical Parameters</GlassCardTitle>
-                    <GlassCardDescription>
-                      Adjust GPU blur, edge refraction, dispersion, and base glass inputs.
-                    </GlassCardDescription>
-                  </GlassCardHeader>
-                  <GlassCardContent>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <text style={{ fontSize: 13, color: ink }}>{`Frost Blur: ${blur}px`}</text>
-                      <GlassRangeSlider
-                        value={blur}
-                        min={0}
-                        max={36}
-                        onValueChange={setBlur}
-                        aria-label="Frost Blur"
-                        style={{ width: 350 }}
-                      />
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <text style={{ fontSize: 13, color: ink }}>{`Edge Refraction: ${refract}`}</text>
-                      <GlassRangeSlider
-                        value={refract}
-                        min={0}
-                        max={70}
-                        onValueChange={setRefract}
-                        aria-label="Edge Refraction"
-                        style={{ width: 350 }}
-                      />
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <text style={{ fontSize: 13, color: ink }}>
-                        {`Dispersion: ${(dispersion / 100).toFixed(2)}`}
-                      </text>
-                      <GlassRangeSlider
-                        value={dispersion}
-                        min={0}
-                        max={40}
-                        onValueChange={setDispersion}
-                        aria-label="Dispersion"
-                        style={{ width: 350 }}
-                      />
-                    </div>
-                    <Checkbox
-                      checked={rememberDevice}
-                      onCheckedChange={setRememberDevice}
-                      label="Remember optical profile"
-                      description="Keeps user preference across sessions"
-                    />
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      <GlassInput
-                        value={sampleName}
-                        onValueChange={setSampleName}
-                        placeholder="Sample ID (min 3 chars)..."
-                        invalid={inputInvalid}
-                        style={{ width: 350 }}
-                      />
-                      <GlassInputError match={inputInvalid} hideAfter={0}>
-                        Must be at least 3 characters
-                      </GlassInputError>
-                    </div>
-                  </GlassCardContent>
-                  <GlassCardFooter>
-                    <GlassButton size="sm" onClick={() => setCount(0)}>
-                      Clear Counter
-                    </GlassButton>
-                  </GlassCardFooter>
-                </GlassCard>
-
-                <GlassLayer
-                  material={material}
-                  bendMode="edge"
-                  bevel={24}
-                  blur={blur}
-                  frost={blur > 0 ? Math.min(0.22, blur / 140) : 0}
-                  refract={refract}
-                  dispersion={dispersion / 100}
-                  interactive
-                  style={{
-                    flexGrow: 1,
-                    minHeight: 340,
-                    borderRadius: 32,
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 12,
-                  }}
-                >
-                  <text style={{ fontSize: 18, fontWeight: "700", color: ink }}>
-                    Interactive Preview Lens
-                  </text>
-                  <GlassBadge speed={0}>REFRACTIVE</GlassBadge>
-                </GlassLayer>
-              </div>
+              <OpticsTabPanel
+                material={material}
+                ink={ink}
+                resetSeq={opticsResetSeq}
+                onClearCounter={handleClearCounter}
+              />
             </GlassTabPanel>
 
             <GlassTabPanel value="popups">

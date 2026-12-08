@@ -87,7 +87,7 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
       rest.tintAlpha ??
       rest.optics?.tintAlpha ??
       tint ??
-      (variant === "prominent" ? 0.44 : variant === "tinted" ? surface.tintedButtonAlpha : 0.08)
+      (variant === "prominent" ? 0.44 : variant === "tinted" ? surface.tintedButtonAlpha : 0.04)
 
     const resolvedPull =
       typeof pull === "number" ? pull : pull === false ? 0 : GLASS_OPTICS_PRESETS.button.pull ?? 6

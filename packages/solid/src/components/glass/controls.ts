@@ -398,8 +398,8 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
             get material() { return (local.material ?? "tinted") as "tinted" | "clear" },
             get tintAlpha() {
               return (local.material ?? "tinted") === "tinted"
-                ? (local.tint ?? 0.6)
-                : (local.tint ?? 0.08)
+                ? (local.tint ?? theme.surface.tintedAlpha)
+                : (local.tint ?? 0.04)
             },
             get optics() { return local.optics },
             get disabled() { return disabled() },
@@ -993,7 +993,7 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
       get variant() { return local.material ?? "clear" },
       get material() { return local.material ?? "clear" },
       get tintColor() { return local.accentColor ?? rest.tintColor },
-      get tintAlpha() { return local.tint ?? 0.82 },
+      get tintAlpha() { return local.tint },
       get optics() { return local.optics },
       get style(): StyleDesc {
         return {

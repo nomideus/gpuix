@@ -365,7 +365,7 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
           return rest.tintAlpha ?? rest.optics?.tintAlpha ?? local.tint ??
             (variant() === "prominent"
               ? 0.44
-              : variant() === "tinted" ? theme.surface.tintedButtonAlpha : 0.08)
+              : variant() === "tinted" ? theme.surface.tintedButtonAlpha : 0.04)
         },
         get pull() {
           if (typeof local.pull === "number") return local.pull
@@ -1048,7 +1048,13 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     get tabIndex() { return disabled() ? -1 : (props.tabIndex ?? 0) },
     onLayout(event: EventPayload) {
       const rect = layoutRect(event)
-      if (rect) setTrack({ x: rect.x, width: rect.width })
+      if (rect) {
+        setTrack((prev) =>
+          prev && Math.abs(prev.x - rect.x) < 0.5 && Math.abs(prev.width - rect.width) < 0.5
+            ? prev
+            : { x: rect.x, width: rect.width }
+        )
+      }
     },
     onMouseDown(event: EventPayload) {
       if (disabled() || event.button !== 0) return

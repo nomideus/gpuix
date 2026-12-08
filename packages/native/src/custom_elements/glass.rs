@@ -51,17 +51,35 @@ pub const HOVER_Y: Spring = Spring {
     damping: 20.0,
 };
 pub const PRESS: Spring = Spring {
-    stiffness: 520.0,
-    damping: 28.0,
+    stiffness: 680.0,
+    damping: 36.0,
 };
 pub const PULL_RETURN: Spring = Spring {
-    stiffness: 560.0,
-    damping: 28.0,
+    stiffness: 460.0,
+    damping: 24.0,
 };
 
 const LENS_TRAVEL: Spring = Spring {
-    stiffness: 520.0,
-    damping: 32.0,
+    stiffness: 440.0,
+    damping: 25.0,
+};
+
+// Separate X/Y jelly springs give organic liquid squash-and-stretch on press/release.
+const JELLY_X: Spring = Spring {
+    stiffness: 340.0,
+    damping: 21.0,
+};
+const JELLY_Y: Spring = Spring {
+    stiffness: 420.0,
+    damping: 26.0,
+};
+const LIGHT_RAMP: Spring = Spring {
+    stiffness: 560.0,
+    damping: 38.0,
+};
+const LIGHT_DECAY: Spring = Spring {
+    stiffness: 1150.0,
+    damping: 62.0,
 };
 
 /// Advance a scalar spring toward `target` over `dt` seconds.
@@ -96,6 +114,19 @@ pub fn rubber_band(offset: f32, limit: f32) -> f32 {
     }
     let abs = offset.abs();
     ((abs * limit) / (abs + limit)) * offset.signum()
+}
+
+/// Tactile drag rubber-band with C0 deadband subtraction and smooth tanh asymptote.
+fn rubber_band_drag(offset: f32, deadband: f32, limit: f32) -> f32 {
+    if limit <= 0.0 || !offset.is_finite() {
+        return 0.0;
+    }
+    let abs = offset.abs();
+    if abs <= deadband {
+        return 0.0;
+    }
+    let eff = abs - deadband;
+    limit * (eff / (limit * 2.2)).tanh() * offset.signum()
 }
 
 /// Neighbor cohesion bridge softness in CSS px based on edge-to-edge gap.
@@ -495,8 +526,8 @@ impl Default for GlassConfig {
             dispersion: 0.12,
             band: None,
             bevel: 62.0,
-            blur_center: 0.35,
-            blur_edge: 2.2,
+            blur_center: 0.0,
+            blur_edge: 0.0,
             bend_curve: 1.6,
             edge_band: 0.35,
             edge_clear: 0.65,
@@ -506,14 +537,14 @@ impl Default for GlassConfig {
             bezel_zoom: 1.05,
             bezel_shine: 0.0,
             strength: 1.0,
-            saturation: 1.0,
+            saturation: 1.18,
             rim: 1.0,
             rim_width: 1.0,
             fresnel: 1.0,
-            inner_shading: 1.0,
+            inner_shading: 0.0,
             top_reflection: 1.0,
             caustic: 1.0,
-            mirror: 1.0,
+            mirror: 0.0,
             tint_color: None,
             tint_alpha: None,
             surface_color: [0.96, 0.97, 0.99, 1.0],
@@ -729,6 +760,8 @@ struct GlassAnimState {
     cursor_pos: Option<Point<Pixels>>,
     last_bounds_css: Option<Bounds<Pixels>>,
     press_spring: SpringState,
+    press_y_spring: SpringState,
+    light_spring: SpringState,
     hover_x_spring: SpringState,
     hover_y_spring: SpringState,
     pull_x_spring: SpringState,
@@ -778,8 +811,17 @@ impl GlassAnimState {
         };
 
         let target_press = if active_press { 1.0 } else { 0.0 };
+        let target_light = if active_press {
+            1.0
+        } else if active_hover && config.interactive {
+            0.35
+        } else {
+            0.0
+        };
         if config.reduced_motion {
             self.press_spring = SpringState::new(target_press);
+            self.press_y_spring = SpringState::new(target_press);
+            self.light_spring = SpringState::new(target_light);
             self.hover_x_spring = SpringState::default();
             self.hover_y_spring = SpringState::default();
             self.pull_x_spring = SpringState::default();
@@ -787,7 +829,7 @@ impl GlassAnimState {
             return false;
         }
         let (target_hx, target_hy) = if active_hover && !active_press {
-            (0.015, 0.012)
+            (0.018, 0.014)
         } else {
             (0.0, 0.0)
         };
@@ -799,8 +841,8 @@ impl GlassAnimState {
         {
             if let (Some(origin), Some(cursor)) = (self.drag_origin, self.cursor_pos) {
                 (
-                    rubber_band(f32::from(cursor.x) - f32::from(origin.x), config.pull),
-                    rubber_band(f32::from(cursor.y) - f32::from(origin.y), config.pull),
+                    rubber_band_drag(f32::from(cursor.x) - f32::from(origin.x), 3.0, config.pull),
+                    rubber_band_drag(f32::from(cursor.y) - f32::from(origin.y), 3.0, config.pull),
                 )
             } else {
                 (0.0, 0.0)
@@ -809,7 +851,14 @@ impl GlassAnimState {
             (0.0, 0.0)
         };
 
-        moving |= step_spring(&mut self.press_spring, target_press, PRESS, dt);
+        let light_spring_cfg = if target_light > self.light_spring.value {
+            LIGHT_RAMP
+        } else {
+            LIGHT_DECAY
+        };
+        moving |= step_spring(&mut self.press_spring, target_press, JELLY_X, dt);
+        moving |= step_spring(&mut self.press_y_spring, target_press, JELLY_Y, dt);
+        moving |= step_spring(&mut self.light_spring, target_light, light_spring_cfg, dt);
         moving |= step_spring(&mut self.hover_x_spring, target_hx, HOVER_X, dt);
         moving |= step_spring(&mut self.hover_y_spring, target_hy, HOVER_Y, dt);
         moving |= step_spring(&mut self.pull_x_spring, target_px, PULL_RETURN, dt);
@@ -859,11 +908,31 @@ fn build_liquid_glass_primitive(
         ),
         _ => ([0.0; 2], [0.0; 2]),
     };
-    let stretch = velocity.map(|speed| (speed.abs() * 0.00012).min(0.12));
+    let stretch = velocity.map(|speed| (speed.abs() * 0.00016).min(0.12));
     let travel = (velocity[0].hypot(velocity[1]) / 600.0).min(1.0);
-    let (swell_x, swell_y) = pressed_lens(anim.press_spring.value, config.press_scale);
-    let scale_x = swell_x + anim.hover_x_spring.value + stretch[0] - stretch[1] * 0.45;
-    let scale_y = swell_y + anim.hover_y_spring.value + stretch[1] - stretch[0] * 0.45;
+    let aspect = (base_w / base_h).clamp(1.0, 6.0);
+    let x_swell_scale = config.press_scale / aspect.powf(0.35);
+    let y_swell_scale = config.press_scale * 0.92;
+    let swell_x = 1.0 + anim.press_spring.value.clamp(-0.25, 1.5) * x_swell_scale;
+    let swell_y = 1.0 + anim.press_y_spring.value.clamp(-0.25, 1.5) * y_swell_scale;
+    let (pull_norm_x, pull_norm_y) = if config.pull > 0.0 {
+        (
+            (anim.pull_x_spring.value.abs() / config.pull).min(1.0),
+            (anim.pull_y_spring.value.abs() / config.pull).min(1.0),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let pull_stretch_x =
+        (pull_norm_x * 0.05 + anim.pull_x_spring.velocity.abs() * 0.00016).min(0.10);
+    let pull_stretch_y =
+        (pull_norm_y * 0.05 + anim.pull_y_spring.velocity.abs() * 0.00016).min(0.10);
+    let total_stretch_x = (stretch[0] + pull_stretch_x).min(0.12);
+    let total_stretch_y = (stretch[1] + pull_stretch_y).min(0.12);
+    let scale_x = (swell_x + anim.hover_x_spring.value + total_stretch_x - total_stretch_y * 0.50)
+        .clamp(0.84, 1.28);
+    let scale_y = (swell_y + anim.hover_y_spring.value + total_stretch_y - total_stretch_x * 0.50)
+        .clamp(0.84, 1.28);
 
     let body_w_css = (base_w * scale_x).max(1.0);
     let body_h_css = (base_h * scale_y).max(1.0);
@@ -882,7 +951,12 @@ fn build_liquid_glass_primitive(
     let unit = unit_css * scale;
     let device_px = 1.0 / unit;
     let css_px = 1.0 / unit_css;
-    let bevel = config.bevel.max(2.0);
+    let max_bevel_css = 30.0_f32.min(body_w_css.min(body_h_css) * 0.45).max(2.0);
+    let bevel = config
+        .bevel
+        .max(2.0)
+        .min(max_bevel_css / unit_css)
+        .max(2.0);
 
     let corners_css = resolved_corner_radii_css(style, body_w_css, body_h_css);
     let band_du = match config.bend_mode {
@@ -982,6 +1056,7 @@ fn build_liquid_glass_primitive(
         } else {
             (0, [[0.0; 4]; 4], [[0.0; 4]; 4], 0.0)
         };
+    let sibling_near_count = near_count.min(4);
 
     let mut extra_min_x_css = 0.0f32;
     let mut extra_min_y_css = 0.0f32;
@@ -1056,6 +1131,9 @@ fn build_liquid_glass_primitive(
     if config.mirror > 0.0 {
         flags |= gpui::LiquidGlass::FLAG_MIRROR_ENABLED;
     }
+    for slot in 0..sibling_near_count {
+        flags |= gpui::LiquidGlass::flag_near_sibling(slot);
+    }
 
     let default_refract = match config.bend_mode {
         GlassBendMode::Radial => 28.0,
@@ -1086,13 +1164,19 @@ fn build_liquid_glass_primitive(
     let shadow_opacity = config
         .shadow_opacity
         .unwrap_or(if is_clear { 0.14 } else { 0.1 });
-    let shadow_softness = config.shadow_softness.max(1.0);
-    let shadow_offset = config.shadow_offset;
+    let shadow_softness = config
+        .shadow_softness
+        .max(1.0)
+        .min(28.0 / unit_css)
+        .max(1.0);
+    let shadow_offset = config
+        .shadow_offset
+        .clamp(-16.0 / unit_css, 16.0 / unit_css);
 
     let mut light_dir = STUDIO_LIGHT_DIR;
     let mut light_mix = 0.2;
     let mut pointer_light = [0.0; 4];
-    let active_hover = !config.disabled && config.hovered.unwrap_or(anim.hovered);
+    let _active_hover = !config.disabled && config.hovered.unwrap_or(anim.hovered);
     let active_press = !config.disabled && config.pressed.unwrap_or(anim.pressed_pointer);
 
     if let Some(cursor) = anim.cursor_pos {
@@ -1101,16 +1185,23 @@ fn build_liquid_glass_primitive(
         let len = (dx_css * dx_css + dy_css * dy_css).sqrt();
         if len > 1.0 && config.cursor_light {
             light_dir = [dx_css / len, dy_css / len];
-            light_mix = if active_press { 0.85 } else { 0.55 };
+            light_mix = 0.25 + 0.65 * anim.light_spring.value.clamp(0.0, 1.0);
         }
-        if (active_hover || active_press) && config.cursor_light && config.interactive {
+        if anim.light_spring.value > 1e-3 && config.cursor_light && config.interactive {
             pointer_light = [
                 dx_css / unit_css,
                 dy_css / unit_css,
-                (body_w_css.max(body_h_css) * 0.55) / unit_css,
-                if active_press { 0.18 } else { 0.08 } * strength,
+                (body_w_css.max(body_h_css) * 0.72) / unit_css,
+                0.16 * anim.light_spring.value.clamp(0.0, 1.2) * strength,
             ];
         }
+    } else if active_press && anim.light_spring.value > 1e-3 && config.interactive {
+        pointer_light = [
+            0.0,
+            0.0,
+            (body_w_css.max(body_h_css) * 0.72) / unit_css,
+            0.14 * anim.light_spring.value.clamp(0.0, 1.2) * strength,
+        ];
     }
 
     let glow = if anim.press_spring.value > 1e-3 && config.press_glow > 0.0 {
@@ -1127,7 +1218,7 @@ fn build_liquid_glass_primitive(
             gx_du,
             gy_du,
             (body_w_css.max(body_h_css) * 0.65) / unit_css,
-            anim.press_spring.value * config.press_glow * strength,
+            anim.press_spring.value.max(0.0) * config.press_glow * strength,
         ]
     } else {
         [0.0; 4]
@@ -2611,6 +2702,73 @@ mod tests {
             with_droplets.bounds.size.width.0 > without_droplets.bounds.size.width.0,
             "droplets past body edge must expand paint_bounds width"
         );
+        for slot in 0..4 {
+            assert_eq!(
+                with_droplets.flags & gpui::LiquidGlass::flag_near_sibling(slot),
+                0,
+                "owned droplets must never be clipped by sibling ownership flags"
+            );
+        }
+    }
+
+    #[test]
+    fn cohesion_siblings_set_sibling_flag_without_marking_owned_droplets() {
+        let registry: SharedGlassRegistry = Default::default();
+        let left_bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(20.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+        };
+        let right_bounds = Bounds {
+            origin: gpui::point(gpui::px(150.0), gpui::px(20.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+        };
+        let raw = HashMap::from([
+            ("cohesion".to_string(), serde_json::json!(14.0)),
+            ("cohesionGroup".to_string(), serde_json::json!("siblings")),
+            (
+                "droplets".to_string(),
+                serde_json::json!([{ "x": 80.0, "y": 0.0, "radius": 14.0, "softness": 10.0 }]),
+            ),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        let sibling_only = GlassConfig {
+            cohesion: 14.0,
+            cohesion_group: Some("siblings".to_string()),
+            ..Default::default()
+        };
+        let _left = build_liquid_glass_primitive(
+            1,
+            left_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &sibling_only,
+            &GlassAnimState::default(),
+            &registry,
+        );
+        let right = build_liquid_glass_primitive(
+            2,
+            right_bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            1.0,
+            None,
+            &config,
+            &GlassAnimState::default(),
+            &registry,
+        );
+        assert_eq!(right.near_count, 2);
+        assert_ne!(
+            right.flags & gpui::LiquidGlass::flag_near_sibling(0),
+            0,
+            "cohesion sibling slot 0 must set its sibling ownership bit"
+        );
+        assert_eq!(
+            right.flags & gpui::LiquidGlass::flag_near_sibling(1),
+            0,
+            "owned droplet appended in slot 1 must not set a sibling ownership bit"
+        );
     }
 
     #[test]
@@ -2672,5 +2830,38 @@ mod tests {
         assert_eq!(entry.element.supported_props(), &[] as &[&str]);
         assert!(entry.element.supported_events().contains(&"layout"));
         assert!(entry.element.supported_events().contains(&"click"));
+    }
+
+    #[test]
+    fn jelly_springs_settle_cleanly_within_budget() {
+        for (name, spring, target) in [
+            ("JELLY_X", JELLY_X, 1.0),
+            ("JELLY_Y", JELLY_Y, 1.0),
+            ("LIGHT_RAMP", LIGHT_RAMP, 1.0),
+            ("LIGHT_DECAY", LIGHT_DECAY, 0.0),
+            ("PULL_RETURN", PULL_RETURN, 0.0),
+        ] {
+            let mut s = SpringState::new(if target == 0.0 { 1.0 } else { 0.0 });
+            let mut steps = 0;
+            while step_spring(&mut s, target, spring, 1.0 / 60.0) {
+                steps += 1;
+                assert!(steps < 300, "{name} spring did not settle within 5s");
+            }
+            assert!((s.value - target).abs() < 1e-4, "{name} did not reach target");
+            assert_eq!(s.velocity, 0.0);
+        }
+    }
+
+    #[test]
+    fn rubber_band_drag_respects_deadband_and_bounds() {
+        let limit = 8.0;
+        assert_eq!(rubber_band_drag(0.0, 3.0, limit), 0.0);
+        assert_eq!(rubber_band_drag(3.0, 3.0, limit), 0.0);
+        assert_eq!(rubber_band_drag(-2.5, 3.0, limit), 0.0);
+        let small = rubber_band_drag(6.0, 3.0, limit);
+        let large = rubber_band_drag(80.0, 3.0, limit);
+        let neg = rubber_band_drag(-80.0, 3.0, limit);
+        assert!(small > 0.0 && small < large && large < limit);
+        assert!(neg < 0.0 && neg > -limit);
     }
 }

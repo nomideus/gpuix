@@ -62,12 +62,27 @@ export function GlassTabs({
   children,
 }: GlassTabsProps): ReactElement {
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue)
-  const [listRect, setListRect] = useState<TabRect | null>(null)
+  const [listRect, setListRectState] = useState<TabRect | null>(null)
   const [tabRects, setTabRects] = useState<Record<string, TabRect>>({})
   const tabOrderRef = useRef<Array<{ value: string; disabled: boolean; instance: PublicInstance | null }>>([])
   const { renderer } = useGpuix()
 
   const value = controlledValue !== undefined ? controlledValue : uncontrolledValue
+
+  const setListRect = useCallback((rect: TabRect) => {
+    setListRectState((prev) => {
+      if (
+        prev &&
+        Math.abs(prev.x - rect.x) < 0.25 &&
+        Math.abs(prev.y - rect.y) < 0.25 &&
+        Math.abs(prev.width - rect.width) < 0.25 &&
+        Math.abs(prev.height - rect.height) < 0.25
+      ) {
+        return prev
+      }
+      return rect
+    })
+  }, [])
 
   const onSelect = useCallback(
     (next: string) => {
@@ -142,6 +157,7 @@ export function GlassTabs({
       value,
       onSelect,
       listRect,
+      setListRect,
       tabRects,
       registerTabRect,
       unregisterTab,
