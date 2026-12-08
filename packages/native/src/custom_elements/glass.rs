@@ -1945,8 +1945,9 @@ impl gpui::Element for LiquidGlassGroupElement {
     }
 }
 
-/// Container custom element (`<glassgroup>`) whose descendant `<glass>` primitives share a
-/// single backdrop snapshot without splitting on or refracting each other.
+/// Container custom element (`<glassgroup>`) whose sibling `<glass>` primitives share one
+/// backdrop snapshot and do not see each other. A lens over something drawn inside the
+/// group, such as a control nested on a card, still takes a new snapshot.
 pub struct GlassGroupElement {
     id: u64,
 }

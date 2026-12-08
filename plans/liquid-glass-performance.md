@@ -88,10 +88,13 @@ No pixel change. zed, wgpu and Metal.
 - **Container API (`GlassEffectContainer` / `<glassgroup>`, implemented).**
   `Scene::push_liquid_glass_group` / `Window::with_liquid_glass_group` +
   native `<glassgroup>` + `GlassEffectContainer` (React & Solid) assign a
-  shared `backdrop_group` ID so sibling and nested glass inside one container
-  share a single backdrop snapshot without splitting or refracting each other,
-  while deferred/portaled overlays (`<anchored deferred>`, dialogs, popovers,
-  menus, toasts) still capture fresh snapshots on top.
+  shared `backdrop_group` ID so sibling glass inside one container shares one
+  backdrop snapshot and does not see its siblings, even when their sample
+  reach overlaps. A batch still splits when a lens body covers anything drawn
+  after the snapshot (another lens body, or text and quads), so a control
+  nested on a card shows the card. Shadow margins never split the group.
+  Deferred/portaled overlays (`<anchored deferred>`, dialogs, popovers, menus,
+  toasts) still capture fresh snapshots on top.
 
 ## Layer 3: blur first, refract second (implemented)
 

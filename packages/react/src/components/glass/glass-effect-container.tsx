@@ -7,9 +7,11 @@ export interface GlassEffectContainerProps extends GlassGroupProps {
 }
 
 /**
- * Groups descendant Liquid Glass surfaces so sibling and nested lenses share a
- * single backdrop snapshot without splitting render passes or refracting each
- * other. Portaled/deferred overlays (`GlassDialog`, `GlassPopover`, `GlassMenu`,
+ * Groups descendant Liquid Glass surfaces so sibling lenses share one backdrop
+ * snapshot and do not see each other, even when their blur and refraction
+ * reach overlaps. A lens nested on something drawn inside the group, such as a
+ * slider on a `GlassCard`, still takes a new snapshot so it shows the card.
+ * Portaled/deferred overlays (`GlassDialog`, `GlassPopover`, `GlassMenu`,
  * `GlassSelect`, `GlassToaster`) still capture fresh snapshots on top.
  */
 export const GlassEffectContainer = forwardRef<PublicInstance, GlassEffectContainerProps>(
