@@ -1,13 +1,14 @@
-import { cloneElement, forwardRef, isValidElement } from "react"
+import { cloneElement, forwardRef, isValidElement, useCallback, useEffect, useRef, useState } from "react"
 import type { ReactElement, ReactNode } from "react"
+import type { EventPayload } from "@gpuix/native"
 import type { PublicInstance, StyleDesc } from "../../types/host.js"
 import { buttonProps } from "../button.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
+import { GlassSwap } from "./glass-swap.js"
 import {
   GLASS_OPTICS_PRESETS,
   GLASS_RADII,
-  QUICK,
   useGlassTempo,
   useGlassTheme,
 } from "./tokens.js"
@@ -26,6 +27,8 @@ export interface GlassButtonProps
   iconPosition?: "start" | "end"
   asChild?: boolean
   tempo?: GlassTempo
+  /** Animate text changes with staggered GlassSwap wave (default `true`). */
+  swap?: boolean
   tint?: number
   pull?: boolean | number
   children?: ReactNode
@@ -53,6 +56,7 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
       iconPosition = "end",
       asChild = false,
       tempo: tempoProp,
+      swap = true,
       tint,
       pull = true,
       interactive,
@@ -71,8 +75,35 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
   ): ReactElement {
     const { surface } = useGlassTheme()
     const resolvedTempo = useGlassTempo(tempoProp)
-    const isDisabled = disabled || loading
+    const [pendingAsync, setPendingAsync] = useState(false)
+    const pendingRef = useRef(false)
+    const mountedRef = useRef(true)
+
+    useEffect(() => {
+      mountedRef.current = true
+      return () => {
+        mountedRef.current = false
+      }
+    }, [])
+
+    const isDisabled = disabled || loading || pendingAsync
     const sizeMetrics = SIZE_STYLES[size]
+
+    const handleClick = useCallback(
+      (event: EventPayload) => {
+        if (disabled || loading || pendingRef.current) return
+        const result: unknown = onClick?.(event)
+        if (result && typeof (result as Promise<unknown>).then === "function") {
+          pendingRef.current = true
+          setPendingAsync(true)
+          void (result as Promise<unknown>).finally(() => {
+            pendingRef.current = false
+            if (mountedRef.current) setPendingAsync(false)
+          })
+        }
+      },
+      [disabled, loading, onClick]
+    )
 
     const resolvedMaterial = variant === "tinted" ? "tinted" : "clear"
     const tintColor =
@@ -121,8 +152,30 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
         node
       )
 
-    const labelContent = wrapNode(children)
-    const iconContent = icon !== undefined && icon !== null ? wrapNode(icon) : null
+    const labelContent =
+      typeof children === "string" || typeof children === "number" ? (
+        <GlassSwap
+          enabled={swap}
+          perChar
+          tempo={resolvedTempo}
+          textStyle={{ color: textColor, fontSize: sizeMetrics.fontSize, fontWeight: "600" }}
+        >
+          {children}
+        </GlassSwap>
+      ) : (
+        children
+      )
+    const iconContent =
+      icon !== undefined && icon !== null ? (
+        <GlassSwap
+          enabled={swap}
+          swapKey={typeof icon === "string" || typeof icon === "number" ? String(icon) : undefined}
+          tempo={resolvedTempo}
+          textStyle={{ color: textColor, fontSize: sizeMetrics.fontSize, fontWeight: "600" }}
+        >
+          {wrapNode(icon)}
+        </GlassSwap>
+      ) : null
 
     const renderedChildren =
       asChild && isValidElement(children)
@@ -157,15 +210,11 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
     return (
       <GlassLayer
         ref={ref}
-        defaults={{
-          ...GLASS_OPTICS_PRESETS.button,
-          ...(resolvedTempo === "quick"
-            ? { pressScale: 0.045 * (QUICK.pressMs / 140) }
-            : undefined),
-        }}
+        defaults={GLASS_OPTICS_PRESETS.button}
         {...rest}
         variant={variant === "tinted" ? "tinted" : "clear"}
         material={resolvedMaterial}
+        tempo={resolvedTempo}
         bendMode={rest.bendMode ?? "edge"}
         tintColor={tintColor}
         // The opaque reduced-transparency surface paints surfaceColor; a
@@ -181,7 +230,7 @@ export const GlassButton = forwardRef<PublicInstance, GlassButtonProps>(
         disabled={isDisabled}
         cohesion={cohesion}
         cohesionGroup={cohesionGroup}
-        {...buttonProps({ disabled: isDisabled, onClick, onKeyDown, onKeyUp })}
+        {...buttonProps({ disabled: isDisabled, onClick: handleClick, onKeyDown, onKeyUp })}
         role={role ?? "button"}
         aria-disabled={isDisabled || undefined}
         tabIndex={isDisabled ? -1 : (tabIndex ?? 0)}

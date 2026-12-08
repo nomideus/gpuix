@@ -1,6 +1,8 @@
 import {
+  Children,
   createContext,
   forwardRef,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -22,6 +24,7 @@ import { motion } from "../index.js"
 import { renderSlot, setRefs } from "../floating.js"
 import { GlassLayer } from "./glass-layer.js"
 import type { GlassLayerProps } from "./glass-layer.js"
+import { GlassReveal, GlassSwap } from "./glass-swap.js"
 import { useGlassPopupContext } from "./glass-popup.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTempo, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
@@ -192,12 +195,46 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
       (activeOpening ? (activeOpening === "morph" ? 0 : 50) : undefined)
     const defaultTintAlpha =
       material === "tinted" ? tint ?? surface.tintedAlpha : tint ?? 0.04
+    const hasNestedGroup = Children.toArray(children).some(
+      (child) => isValidElement(child) && child.type === GlassButtonGroup
+    )
+    const verticalRadius = size === "sm" ? 16 : size === "lg" ? 24 : 20
+    const verticalShadow =
+      orientation === "vertical"
+        ? {
+            shadowOffset: (GLASS_OPTICS_PRESETS.group.shadowOffset ?? 16) * 0.35,
+            shadowSoftness: (GLASS_OPTICS_PRESETS.group.shadowSoftness ?? 28) * 0.35,
+          }
+        : undefined
+
+    if (hasNestedGroup) {
+      return (
+        <GlassButtonGroupContext.Provider value={contextValue}>
+          <div
+            ref={ref}
+            role={role ?? "group"}
+            aria-disabled={disabled || undefined}
+            style={{
+              display: "flex",
+              flexDirection: orientation === "vertical" ? "column" : "row",
+              alignItems: orientation === "vertical" ? "stretch" : "center",
+              gap: 8,
+              opacity: disabled ? 0.55 : 1,
+              color: surface.textColor,
+              ...style,
+            }}
+          >
+            {children}
+          </div>
+        </GlassButtonGroupContext.Provider>
+      )
+    }
 
     return (
       <GlassButtonGroupContext.Provider value={contextValue}>
         <GlassLayer
           ref={ref}
-          defaults={GLASS_OPTICS_PRESETS.group}
+          defaults={{ ...GLASS_OPTICS_PRESETS.group, ...verticalShadow }}
           {...rest}
           cohesionGroup={resolvedGroup}
           cohesion={resolvedCohesion}
@@ -205,6 +242,7 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
           material={material}
           animateBounds
           tintAlpha={defaultTintAlpha}
+          interactive={rest.interactive ?? !disabled}
           disabled={disabled}
           role={role ?? "group"}
           aria-disabled={disabled || undefined}
@@ -213,11 +251,11 @@ export const GlassButtonGroup = forwardRef<PublicInstance, GlassButtonGroupProps
             flexDirection: orientation === "vertical" ? "column" : "row",
             alignItems: orientation === "vertical" ? "stretch" : "center",
             height: orientation === "horizontal" ? metrics.height : undefined,
-            paddingLeft: orientation === "horizontal" ? 4 : 4,
-            paddingRight: orientation === "horizontal" ? 4 : 4,
+            paddingLeft: 4,
+            paddingRight: 4,
             paddingTop: orientation === "vertical" ? 4 : 0,
             paddingBottom: orientation === "vertical" ? 4 : 0,
-            borderRadius: orientation === "vertical" ? 20 : GLASS_RADII.pill,
+            borderRadius: orientation === "vertical" ? verticalRadius : GLASS_RADII.pill,
             gap: 2,
             opacity: disabled ? 0.55 : 1,
             color: surface.textColor,
@@ -252,6 +290,8 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
       children,
       style,
       onClick,
+      onMouseDown,
+      onMouseUp,
       onMouseEnter,
       onMouseLeave,
       onFocus,
@@ -270,6 +310,7 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
     const [itemId] = useState(() => ++groupItemSeq)
     const [hovered, setHovered] = useState(false)
     const [focused, setFocused] = useState(false)
+    const [pressed, setPressed] = useState(false)
     const instanceRef = useRef<PublicInstance | null>(null)
 
     const isDisabled = Boolean(group?.disabled || disabledProp)
@@ -311,24 +352,32 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
 
     const showReveal = Boolean(reveal && (hovered || focused))
     const isTabStop = !isDisabled && (group?.activeId === null || group?.activeId === itemId)
-    const highlightBg =
-      active || hovered || focused
-        ? appearance === "dark"
-          ? "rgba(255, 255, 255, 0.14)"
-          : "rgba(15, 23, 42, 0.08)"
-        : "transparent"
+    const highlighted = Boolean(active || hovered || focused || pressed)
+    const highlightBg = pressed
+      ? appearance === "dark"
+        ? "rgba(255, 255, 255, 0.22)"
+        : "rgba(15, 23, 42, 0.14)"
+      : appearance === "dark"
+        ? "rgba(255, 255, 255, 0.14)"
+        : "rgba(15, 23, 42, 0.08)"
+    const collapsedRevealPad =
+      reveal !== undefined && children === undefined && !showReveal
+        ? Math.max(6, Math.round((metrics.height - 8 - metrics.fontSize) * 0.5))
+        : metrics.px
+    const itemRadius = orientation === "vertical" ? Math.max(10, (metrics.height - 10) * 0.5) : GLASS_RADII.pill
 
     const itemStyle: StyleDesc = {
+      position: "relative",
       display: "flex",
       flexDirection: "row",
       alignItems: "center",
       justifyContent: orientation === "vertical" ? "flex-start" : "center",
       gap: metrics.gap,
       height: metrics.height - 8,
-      paddingLeft: metrics.px,
-      paddingRight: metrics.px,
-      borderRadius: orientation === "vertical" ? 14 : GLASS_RADII.pill,
-      backgroundColor: highlightBg,
+      paddingLeft: collapsedRevealPad,
+      paddingRight: collapsedRevealPad,
+      borderRadius: itemRadius,
+      backgroundColor: "transparent",
       color: surface.textColor,
       fontSize: metrics.fontSize,
       fontWeight: "600",
@@ -340,9 +389,13 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
 
     const wrap = (node: ReactNode): ReactNode =>
       typeof node === "string" || typeof node === "number" ? (
-        <text style={{ color: surface.textColor, fontSize: metrics.fontSize, fontWeight: "600" }}>
-          {String(node)}
-        </text>
+        <GlassSwap
+          enabled={!reveal}
+          tempo={group?.tempo}
+          textStyle={{ color: surface.textColor, fontSize: metrics.fontSize, fontWeight: "600" }}
+        >
+          {node}
+        </GlassSwap>
       ) : (
         node
       )
@@ -351,24 +404,33 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
       children
     ) : (
       <>
+        <motion.div
+          initial={false}
+          animate={{ opacity: highlighted ? 1 : 0 }}
+          transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            borderRadius: itemRadius,
+            backgroundColor: highlightBg,
+            pointerEvents: "none",
+          }}
+        />
         {icon !== undefined ? wrap(icon) : null}
         {children !== undefined ? wrap(children) : null}
-        {showReveal ? (
-          <motion.div
-            initial={reducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1.16, 0.36, 1] }}
-          >
-            <text
-              style={{
-                color: surface.textColor,
-                fontSize: metrics.fontSize,
-                fontWeight: "600",
-              }}
-            >
-              {reveal}
-            </text>
-          </motion.div>
+        {reveal !== undefined ? (
+          <GlassReveal
+            open={showReveal}
+            word={reveal}
+            keep
+            gap={metrics.gap}
+            fontSize={metrics.fontSize}
+            color={surface.textColor}
+            tempo={group?.tempo}
+          />
         ) : null}
       </>
     )
@@ -379,12 +441,21 @@ export const GlassButtonGroupItem = forwardRef<PublicInstance, GlassButtonGroupI
       tabIndex: tabIndex ?? (isTabStop ? 0 : -1),
       "aria-disabled": isDisabled || undefined,
       style: itemStyle,
+      onMouseDown: (event: EventPayload) => {
+        if (!isDisabled && event.button === 0) setPressed(true)
+        onMouseDown?.(event)
+      },
+      onMouseUp: (event: EventPayload) => {
+        setPressed(false)
+        onMouseUp?.(event)
+      },
       onMouseEnter: (event: EventPayload) => {
         setHovered(true)
         onMouseEnter?.(event)
       },
       onMouseLeave: (event: EventPayload) => {
         setHovered(false)
+        setPressed(false)
         onMouseLeave?.(event)
       },
       onFocus: (event: EventPayload) => {

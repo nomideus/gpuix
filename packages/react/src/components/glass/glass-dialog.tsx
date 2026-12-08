@@ -70,7 +70,7 @@ interface GlassDialogMetaContextValue {
   onDismissAttempt?: (reason: "escape" | "outside-press") => void
   setPendingReason: (reason?: DialogOpenChangeDetails["reason"]) => void
   setPendingReturnValue: (returnValue?: string) => void
-  closeWith: (returnValue?: string) => void
+  closeWith: (returnValue?: string, reason?: DialogOpenChangeDetails["reason"]) => void
 }
 
 const GlassDialogMetaContext = createContext<GlassDialogMetaContextValue>({
@@ -176,8 +176,8 @@ export function GlassDialog({
   }, [])
 
   const closeWith = useCallback(
-    (returnValue?: string) => {
-      pendingReasonRef.current = "close-button"
+    (returnValue?: string, reason: DialogOpenChangeDetails["reason"] = "close-button") => {
+      pendingReasonRef.current = reason
       pendingReturnRef.current = returnValue
       if (controller) {
         controller.close(returnValue)
@@ -290,7 +290,8 @@ export function GlassDialogPortal(props: GlassDialogPortalProps): ReactElement |
 
 export const GlassDialogBackdrop = forwardRef<PublicInstance, GlassDialogBackdropProps>(
   function GlassDialogBackdrop({ dim, inline = false, style, onMouseDown, ...props }, ref) {
-    const { surface, appearance } = useGlassTheme()
+    const { surface, appearance, reducedMotion } = useGlassTheme()
+    const resolvedTempo = useGlassTempo()
     const meta = useContext(GlassDialogMetaContext)
     const bg =
       dim !== undefined
@@ -301,16 +302,12 @@ export const GlassDialogBackdrop = forwardRef<PublicInstance, GlassDialogBackdro
             : `rgba(15, 23, 42, ${dim})`
         : surface.backdropScrim
     return (
-      <DialogBackdrop
-        ref={ref}
-        {...props}
-        onMouseDown={(event: EventPayload) => {
-          if (meta.alert || !meta.dismissible) {
-            meta.onDismissAttempt?.("outside-press")
-          } else if (!meta.disablePointerDismissal) {
-            meta.setPendingReason("outside-press")
-          }
-          onMouseDown?.(event)
+      <motion.div
+        initial={reducedMotion ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{
+          duration: reducedMotion ? 0 : glassDurationMs(200, 140, resolvedTempo) / 1000,
+          ease: [0.22, 1, 0.36, 1],
         }}
         style={{
           position: "absolute",
@@ -318,11 +315,32 @@ export const GlassDialogBackdrop = forwardRef<PublicInstance, GlassDialogBackdro
           right: 0,
           bottom: 0,
           left: 0,
-          backgroundColor: bg,
-          borderRadius: inline ? GLASS_RADII.card : undefined,
-          ...style,
+          backgroundColor: "transparent",
         }}
-      />
+      >
+        <DialogBackdrop
+          ref={ref}
+          {...props}
+          onMouseDown={(event: EventPayload) => {
+            if (meta.alert || !meta.dismissible) {
+              meta.onDismissAttempt?.("outside-press")
+            } else if (!meta.disablePointerDismissal) {
+              meta.setPendingReason("outside-press")
+            }
+            onMouseDown?.(event)
+          }}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            backgroundColor: bg,
+            borderRadius: inline ? GLASS_RADII.card : undefined,
+            ...style,
+          }}
+        />
+      </motion.div>
     )
   }
 )
@@ -348,7 +366,7 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
     const resolvedTempo = useGlassTempo()
     const revealDuration = reducedMotion
       ? 0
-      : glassDurationMs(180, QUICK.swapMs, resolvedTempo) / 1000
+      : glassDurationMs(180, 120, resolvedTempo) / 1000
     const meta = useContext(GlassDialogMetaContext)
     return (
       <DialogPopup
@@ -358,9 +376,16 @@ export const GlassDialogPopup = forwardRef<PublicInstance, GlassDialogPopupProps
         aria-modal={meta.alert || undefined}
         onKeyDown={(event: KeyEvent) => {
           onKeyDown?.(event)
-          if (event.key === "escape" && !event.defaultPrevented && !meta.dismissible) {
+          if (event.defaultPrevented) return
+          const isCmdDot = Boolean(event.modifiers?.cmd && (event.key === "." || event.keyChar === "."))
+          if ((event.key === "escape" || isCmdDot) && !meta.dismissible) {
             event.preventDefault()
             meta.onDismissAttempt?.("escape")
+            return
+          }
+          if (isCmdDot && meta.dismissible) {
+            event.preventDefault()
+            meta.closeWith(undefined, "escape")
           }
         }}
         style={{
@@ -465,13 +490,20 @@ export function GlassDialogIcon({
   children,
   ...props
 }: Props): ReactElement {
+  const { appearance } = useGlassTheme()
+  const tintBg =
+    appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
   return (
     <div
       {...props}
       style={{
         display: "flex",
         alignItems: "center",
-        justifyContent: "flex-start",
+        justifyContent: "center",
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: tintBg,
         marginBottom: 2,
         ...style,
       }}

@@ -1,8 +1,9 @@
-import { forwardRef, useCallback, useState } from "react"
+import { forwardRef, useCallback, useLayoutEffect, useState } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { isGlassActivateKey } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../../types/host.js"
+import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, GLASS_SURFACES, useGlassTheme } from "./tokens.js"
 import type { GlassAppearance } from "./tokens.js"
@@ -72,8 +73,14 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
   ): ReactElement {
     const ctxTheme = useGlassTheme()
     const surface = themeOverride ? GLASS_SURFACES[themeOverride] : ctxTheme.surface
+    const reducedMotion = ctxTheme.reducedMotion
     const [uncontrolled, setUncontrolled] = useState(defaultChecked)
     const [pressed, setPressed] = useState(false)
+    const [pulseCount, setPulseCount] = useState(0)
+
+    useLayoutEffect(() => {
+      if (disabled) setPressed(false)
+    }, [disabled])
 
     const isChecked =
       controlledChecked !== undefined ? controlledChecked : uncontrolled
@@ -83,13 +90,16 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
     const commit = useCallback(
       (next: boolean) => {
         if (disabled) return
+        if (next !== isChecked) {
+          setPulseCount((n) => n + 1)
+        }
         if (controlledChecked === undefined) {
           setUncontrolled(next)
         }
         onChange?.(next)
         onCheckedChange?.(next)
       },
-      [controlledChecked, disabled, onChange, onCheckedChange]
+      [controlledChecked, disabled, isChecked, onChange, onCheckedChange]
     )
 
     const handleToggle = useCallback(() => {
@@ -112,6 +122,7 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
       ariaLabel ?? (typeof label === "string" ? label : undefined)
 
     const showMark = indeterminate || isChecked
+    const fillDur = reducedMotion ? 0 : 0.18
 
     return (
       <div
@@ -152,21 +163,9 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
           ...style,
         }}
       >
-        <GlassLayer
-          defaults={GLASS_OPTICS_PRESETS.checkbox}
-          variant="lens"
-          bendMode="bezel"
-          material={showMark ? "tinted" : "clear"}
-          tintColor={showMark ? color : surface.clearTintColor}
-          tintAlpha={showMark ? 0.86 : 0.14}
-          surfaceColor={showMark ? color : surface.surfaceColor}
-          borderColor={showMark ? color : surface.borderColor}
-          pressScale={Math.max(0.05, Math.min(0.28, (swell - 1) * 0.7))}
-          pressed={pressed}
-          interactive={false}
-          disabled={disabled}
-          optics={optics}
+        <div
           style={{
+            position: "relative",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -176,7 +175,51 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
             pointerEvents: "none",
           }}
         >
-          {showMark ? (
+          {/* Recessed well + smooth accent fill + animated mark beneath the refracting glass cap */}
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: radius,
+              backgroundColor: surface.surfaceColor,
+              borderWidth: 1,
+              borderColor: surface.borderColor,
+              pointerEvents: "none",
+            }}
+          />
+          <motion.div
+            initial={false}
+            animate={{ opacity: showMark ? 1 : 0 }}
+            transition={{ duration: fillDur, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: radius,
+              backgroundColor: color,
+              pointerEvents: "none",
+            }}
+          />
+          <motion.div
+            initial={false}
+            animate={{
+              opacity: showMark ? 1 : 0,
+              top: showMark ? 0 : 2,
+            }}
+            transition={{ duration: fillDur, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              pointerEvents: "none",
+            }}
+          >
             <text
               style={{
                 color: "#ffffff",
@@ -187,8 +230,34 @@ export const Checkbox = forwardRef<PublicInstance, GlassCheckboxProps>(
             >
               {indeterminate ? "—" : "✓"}
             </text>
-          ) : null}
-        </GlassLayer>
+          </motion.div>
+          {/* Clear overhanging lens cap refracts fill + mark smoothly both at rest and pressed */}
+          <GlassLayer
+            defaults={GLASS_OPTICS_PRESETS.checkbox}
+            variant="lens"
+            bendMode="bezel"
+            material="clear"
+            tintColor={surface.clearTintColor}
+            tintAlpha={showMark ? 0.06 : 0.14}
+            borderColor={showMark ? color : surface.borderColor}
+            pressScale={Math.max(0.08, Math.min(0.3, swell - 1))}
+            pulse={pulseCount}
+            pressed={pressed}
+            cursorLight
+            interactive={false}
+            disabled={disabled}
+            optics={optics}
+            style={{
+              position: "absolute",
+              left: -1,
+              right: -1,
+              top: -1,
+              bottom: -1,
+              borderRadius: radius + 1,
+              pointerEvents: "none",
+            }}
+          />
+        </div>
         {label !== undefined || description !== undefined ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {label !== undefined && label !== "" ? (

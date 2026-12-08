@@ -23,9 +23,11 @@ import {
   GLASS_OPTICS_PRESETS,
   GLASS_RADII,
   GLASS_SURFACES,
+  GLASS_TABS_TIMING,
   GlassSwitchDrag,
   QUICK,
   clampGlassSliderValue,
+  computeTabDragLens,
   createAlertDialogController,
   createConfirm,
   createDialogController,
@@ -47,6 +49,7 @@ import type {
   GlassLayerVariant,
   GlassSurfaceTokens,
   GlassTempo,
+  TabDragLensResult,
 } from "@gpuix/native/glass"
 import type {
   GlassDroplet,
@@ -104,6 +107,7 @@ export type {
   GlassPresetName,
   GlassSurfaceTokens,
   GlassTempo,
+  TabDragLensResult,
 } from "@gpuix/native/glass"
 
 export const SolidShow = Show as unknown as <T>(props: {
@@ -256,8 +260,16 @@ export function GlassLayer(props: GlassLayerProps): JSX.Element {
       get tempo() { return resolved().props.tempo },
       get pulse() { return resolved().props.pulse },
       get sweep() { return resolved().props.sweep },
+      get restFrost() { return resolved().props.restFrost },
+      get restOpacity() { return resolved().props.restOpacity },
+      get openOpacity() { return resolved().props.openOpacity },
+      get motionMode() { return resolved().props.motionMode },
+      get bud() { return resolved().props.bud },
+      get travelScale() { return resolved().props.travelScale },
       get reducedMotion() { return theme.reducedMotion || resolved().props.reducedMotion },
       get reducedTransparency() { return theme.reducedTransparency || resolved().props.reducedTransparency },
+      get role() { return resolved().props.role },
+      get "aria-hidden"() { return resolved().props["aria-hidden"] },
       get style() { return { borderRadius: resolved().radius, ...local.style } },
       get children() { return local.children },
       ref(element: HostElement) { local.ref?.(element) },
@@ -281,6 +293,304 @@ export function GlassEffectContainer(props: GlassEffectContainerProps): JSX.Elem
   return jsx("glassgroup", props as Record<string, unknown>)
 }
 
+export const GLASS_REVEAL = {
+  duration: 0.32,
+  quickDuration: 0.2,
+  ease: [0.4, 0, 0.6, 1] as const,
+} as const
+
+export interface GlassSwapProps {
+  children?: JSX.Element
+  swapKey?: string | number
+  enabled?: boolean
+  perChar?: boolean
+  tempo?: GlassTempo
+  textStyle?: StyleDesc
+  style?: StyleDesc
+}
+
+export function GlassSwap(props: GlassSwapProps): JSX.Element {
+  const theme = useGlassTheme()
+  const tempo = useGlassTempo(() => props.tempo)
+  let turn = 0
+  let prevSig: string | undefined
+
+  const signature = createMemo(() => {
+    const ch = props.children
+    if (props.swapKey !== undefined) return `k:${String(props.swapKey)}`
+    if (typeof ch === "string" || typeof ch === "number") return `t:${String(ch)}`
+    return undefined
+  })
+
+  // Derive swap turn synchronously inside a memo so the first changed frame
+  // mounts directly at animation start state (zero 1-frame flash or timer snap).
+  const animatingTurn = createMemo(() => {
+    const sig = signature()
+    const enabled = props.enabled ?? true
+    if (!enabled || theme.reducedMotion || sig === undefined) {
+      prevSig = sig
+      turn = 0
+      return 0
+    }
+    if (prevSig === undefined) {
+      prevSig = sig
+      return 0
+    }
+    if (prevSig === sig) return turn
+    prevSig = sig
+    return ++turn
+  })
+
+  return createComponent(SolidShow, {
+    get when() {
+      const ch = props.children
+      return ch !== undefined && ch !== null && typeof ch !== "boolean"
+    },
+    get children() {
+      return createComponent(SolidShow, {
+        get when() {
+          const ch = props.children
+          const isPrim = typeof ch === "string" || typeof ch === "number"
+          const enabled = props.enabled ?? true
+          const perChar = props.perChar ?? true
+          return isPrim && perChar && enabled && !theme.reducedMotion && animatingTurn() > 0
+        },
+        get fallback() {
+          const ch = props.children
+          const isPrim = typeof ch === "string" || typeof ch === "number"
+          if (isPrim) {
+            return createComponent(SolidShow, {
+              get when() {
+                const enabled = props.enabled ?? true
+                return enabled && !theme.reducedMotion && animatingTurn() > 0
+              },
+              get fallback() {
+                return jsx("text", {
+                  get style(): StyleDesc {
+                    return { color: theme.surface.textColor, ...props.textStyle }
+                  },
+                  get children() {
+                    const c = props.children
+                    return c !== undefined && c !== null ? String(c) : ""
+                  },
+                })
+              },
+              get children() {
+                const charDur = tempo() === "quick" ? 0.16 : 0.24
+                return createComponent(motion.div, {
+                  initial: { opacity: 0, top: 4 },
+                  animate: { opacity: 1, top: 0 },
+                  transition: { duration: charDur, ease: [0.22, 1, 0.36, 1] },
+                  get style(): StyleDesc { return { ...props.style, position: "relative" } },
+                  get children() {
+                    return jsx("text", {
+                      get style(): StyleDesc {
+                        return { color: theme.surface.textColor, ...props.textStyle }
+                      },
+                      get children() {
+                        const c = props.children
+                        return c !== undefined && c !== null ? String(c) : ""
+                      },
+                    })
+                  },
+                })
+              },
+            })
+          }
+          return createComponent(SolidShow, {
+            get when() {
+              const enabled = props.enabled ?? true
+              return enabled && !theme.reducedMotion && animatingTurn() > 0
+            },
+            get fallback() { return props.children },
+            get children() {
+              const charDur = tempo() === "quick" ? 0.18 : 0.28
+              return createComponent(motion.div, {
+                initial: { opacity: 0, top: 4 },
+                animate: { opacity: 1, top: 0 },
+                transition: { duration: charDur, ease: [0.22, 1, 0.36, 1] },
+                get style(): StyleDesc { return { ...props.style, position: "relative" } },
+                get children() { return props.children },
+              })
+            },
+          })
+        },
+        get children() {
+          const str = String(props.children ?? "")
+          const charDur = tempo() === "quick" ? 0.18 : 0.28
+          const charStagger = tempo() === "quick" ? 0.007 : 0.011
+          const chars = Array.from(str)
+          const textStyle: StyleDesc = { color: theme.surface.textColor, ...props.textStyle }
+          return jsx("div", {
+            "aria-label": str,
+            style: {
+              display: "flex",
+              flexDirection: "row",
+              alignItems: "center",
+              ...props.style,
+            },
+            children: chars.map((c, idx) =>
+              createComponent(motion.div, {
+                initial: { opacity: 0, top: 4 },
+                animate: { opacity: 1, top: 0 },
+                transition: {
+                  duration: charDur,
+                  delay: Math.min(idx, 18) * charStagger,
+                  ease: [0.22, 1, 0.36, 1],
+                },
+                style: { position: "relative" },
+                children: jsx("text", { style: textStyle, children: c }),
+              })
+            ) as unknown as JSX.Element,
+          })
+        },
+      })
+    },
+  })
+}
+
+export interface GlassRevealProps {
+  open: boolean
+  word: string
+  keep?: boolean
+  children?: JSX.Element
+  gap?: number
+  fontSize?: number
+  color?: string
+  tempo?: GlassTempo
+  style?: StyleDesc
+}
+
+export function GlassReveal(props: GlassRevealProps): JSX.Element {
+  const theme = useGlassTheme()
+  const tempo = useGlassTempo(() => props.tempo)
+  const gap = () => props.gap ?? 6
+  const keep = () => props.keep ?? true
+  const fontSize = () => props.fontSize ?? 13
+  const padLeft = () => (keep() ? gap() : 0)
+  const estimate = () =>
+    Math.max(24, Math.ceil(props.word.length * fontSize() * 0.62 + 6 + padLeft()))
+  const [measuredWidth, setMeasuredWidth] = createSignal<number>(estimate())
+  let prevWord = props.word
+  createEffect(() => {
+    const w = props.word
+    const est = estimate()
+    if (prevWord !== w) {
+      prevWord = w
+      setMeasuredWidth(est)
+    }
+  })
+  const duration = () =>
+    theme.reducedMotion
+      ? 0
+      : tempo() === "quick"
+        ? GLASS_REVEAL.quickDuration
+        : GLASS_REVEAL.duration
+
+  const wordSlot = createComponent(motion.div, {
+    initial: false,
+    get animate() {
+      return {
+        width: props.open ? measuredWidth() : 0,
+        opacity: props.open ? 1 : 0,
+      }
+    },
+    get transition() {
+      return {
+        duration: duration(),
+        ease: GLASS_REVEAL.ease as unknown as [number, number, number, number],
+      }
+    },
+    get style(): StyleDesc {
+      return {
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        overflow: "hidden",
+        flexShrink: 0,
+        ...(keep() ? props.style : undefined),
+      }
+    },
+    get children() {
+      return jsx("div", {
+        onLayout(event: EventPayload) {
+          if (typeof event.width === "number" && event.width > 1) {
+            setMeasuredWidth((prev) =>
+              Math.abs(prev - event.width!) > 1 ? Math.ceil(event.width!) : prev
+            )
+          }
+        },
+        get style(): StyleDesc {
+          return {
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "center",
+            paddingLeft: padLeft(),
+            flexShrink: 0,
+          }
+        },
+        get children() {
+          return jsx("text", {
+            get style(): StyleDesc {
+              return {
+                color: props.color ?? theme.surface.textColor,
+                fontSize: fontSize(),
+                fontWeight: "600",
+              }
+            },
+            get children() { return props.word },
+          })
+        },
+      })
+    },
+  })
+
+  if (props.keep === false && props.children !== undefined) {
+    return jsx("div", {
+      get style(): StyleDesc {
+        return {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          flexShrink: 0,
+          ...props.style,
+        }
+      },
+      get children() {
+        return [
+          createComponent(motion.div, {
+            initial: false,
+            get animate() {
+              return {
+                width: props.open ? 0 : fontSize() + 4,
+                opacity: props.open ? 0 : 1,
+              }
+            },
+            get transition() {
+              return {
+                duration: duration(),
+                ease: GLASS_REVEAL.ease as unknown as [number, number, number, number],
+              }
+            },
+            style: {
+              display: "flex",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              flexShrink: 0,
+            },
+            get children() { return props.children },
+          }),
+          wordSlot,
+        ] as unknown as JSX.Element
+      },
+    })
+  }
+
+  return wordSlot
+}
+
 // ── Button ───────────────────────────────────────────────────────────
 
 export type GlassButtonVariant = "clear" | "tinted" | "prominent"
@@ -295,6 +605,7 @@ export interface GlassButtonProps extends Omit<GlassLayerProps, "variant" | "pul
   iconPosition?: "start" | "end"
   asChild?: boolean
   tempo?: GlassTempo
+  swap?: boolean
   tint?: number
   pull?: boolean | number
 }
@@ -319,6 +630,7 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
     "iconPosition",
     "asChild",
     "tempo",
+    "swap",
     "tint",
     "pull",
     "disabled",
@@ -333,35 +645,42 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
   ])
   const theme = useGlassTheme()
   const resolvedTempo = useGlassTempo(() => local.tempo)
+  const [pendingAsync, setPendingAsync] = createSignal(false)
+  let pending = false
+  let alive = true
+  onCleanup(() => { alive = false })
   const variant = () => local.variant ?? "clear"
   const size = () => SIZE_STYLES[local.size ?? "md"]
-  const isDisabled = () => Boolean(local.disabled || local.loading)
+  const isDisabled = () => Boolean(local.disabled || local.loading || pendingAsync())
   const textColor = () => (variant() === "prominent" ? "#ffffff" : theme.surface.textColor)
   // Like a DOM button: Enter clicks on press, Space on release, no repeat.
   const behavior = buttonProps({
     get disabled() { return isDisabled() },
-    onClick: (event) => local.onClick?.(event),
+    onClick(event) {
+      if (local.disabled || local.loading || pending) return
+      const res: unknown = local.onClick?.(event)
+      if (res && typeof (res as Promise<unknown>).then === "function") {
+        pending = true
+        setPendingAsync(true)
+        void (res as Promise<unknown>).finally(() => {
+          pending = false
+          if (alive) setPendingAsync(false)
+        })
+      }
+    },
     onKeyDown: (event) => local.onKeyDown?.(event),
     onKeyUp: (event) => local.onKeyUp?.(event),
   })
   return createComponent(
     GlassLayer,
     mergeProps(
-      {
-        get defaults() {
-          return {
-            ...GLASS_OPTICS_PRESETS.button,
-            ...(resolvedTempo() === "quick"
-              ? { pressScale: 0.045 * (QUICK.pressMs / 140) }
-              : undefined),
-          }
-        },
-      },
+      { defaults: GLASS_OPTICS_PRESETS.button },
       rest,
       behavior,
       {
         get variant() { return variant() === "tinted" ? "tinted" as const : "clear" as const },
         get material() { return variant() === "tinted" ? "tinted" as const : "clear" as const },
+        get tempo() { return resolvedTempo() },
         get bendMode() { return rest.bendMode ?? "edge" },
         get tintColor() {
           return rest.tintColor ?? rest.optics?.tintColor ??
@@ -426,17 +745,50 @@ export function GlassButton(props: GlassButtonProps): JSX.Element {
             }
             return child
           }
-          const label = textOr(local.children, () => ({
-            color: textColor(),
-            fontSize: size().fontSize,
-            fontWeight: "600",
-          }))
+          const ch = local.children
+          const label =
+            typeof ch === "string" || typeof ch === "number"
+              ? createComponent(GlassSwap, {
+                  get enabled() { return local.swap ?? true },
+                  perChar: true,
+                  get tempo() { return resolvedTempo() },
+                  get textStyle() {
+                    return {
+                      color: textColor(),
+                      fontSize: size().fontSize,
+                      fontWeight: "600" as const,
+                    }
+                  },
+                  get children() { return ch },
+                })
+              : textOr(ch, () => ({
+                  color: textColor(),
+                  fontSize: size().fontSize,
+                  fontWeight: "600",
+                }))
           if (local.icon === undefined) return label
-          const iconNode = textOr(local.icon, () => ({
-            color: textColor(),
-            fontSize: size().fontSize,
-            fontWeight: "600",
-          }))
+          const iconNode = createComponent(GlassSwap, {
+            get enabled() { return local.swap ?? true },
+            get swapKey() {
+              const ic = local.icon
+              return typeof ic === "string" || typeof ic === "number" ? String(ic) : undefined
+            },
+            get tempo() { return resolvedTempo() },
+            get textStyle() {
+              return {
+                color: textColor(),
+                fontSize: size().fontSize,
+                fontWeight: "600" as const,
+              }
+            },
+            get children() {
+              return textOr(local.icon, () => ({
+                color: textColor(),
+                fontSize: size().fontSize,
+                fontWeight: "600",
+              }))
+            },
+          })
           return (local.iconPosition ?? "end") === "start"
             ? ([iconNode, label] as unknown as JSX.Element)
             : ([label, iconNode] as unknown as JSX.Element)
@@ -572,16 +924,42 @@ function sameRect(a: TabRect | undefined, b: TabRect): boolean {
 interface GlassTabsState {
   value(): string | undefined
   select(value: string): void
+  pressed(): boolean
+  setPressed(pressed: boolean): void
+  dragging(): boolean
+  setDragging(dragging: boolean): void
+  apart(): boolean
+  setApart(apart: boolean): void
+  byKey(): boolean
+  setByKey(byKey: boolean): void
+  restSnap(): boolean
+  setRestSnap(snap: boolean): void
+  motionMode(): "slide" | "drag" | "snap"
+  setMotionMode(mode: "slide" | "drag" | "snap"): void
+  bud(): number
+  triggerBud(): void
+  dragLens(): TabDragLensResult | null
+  setDragLens(rect: TabDragLensResult | null): void
   listRect(): TabRect | undefined
   setListRect(rect: TabRect): void
   tabRect(value: string): TabRect | undefined
   setTabRect(value: string, rect: TabRect): void
-  registerTab(value: string, disabled: boolean, instance: HostElement | undefined): void
+  tabOrder(): ReadonlyArray<{ value: string; disabled: boolean; instance: HostElement | undefined; onClick?: () => void }>
+  registerTab(value: string, disabled: boolean, instance: HostElement | undefined, onClick?: () => void): void
   unregisterTab(value: string): void
   navigate(current: string, direction: "prev" | "next" | "first" | "last"): void
+  setSuppressNextClick(suppress: boolean): void
+  consumeSuppressClick(): boolean
 }
 
 const GlassTabsContext = createContext<GlassTabsState>()
+
+interface TabListSlot {
+  registerLens(id: number, props: GlassLensProps): void
+  unregisterLens(id: number): void
+}
+
+const GlassTabListSlotContext = createContext<TabListSlot>()
 
 function tabsContext(component: string): GlassTabsState {
   const value = useContext(GlassTabsContext)
@@ -600,9 +978,18 @@ export interface GlassTabsProps {
 export function GlassTabs(props: GlassTabsProps): JSX.Element {
   const renderer = useGpuixRequired()
   const [internal, setInternal] = createSignal(props.defaultValue)
+  const [pressed, setPressed] = createSignal(false)
+  const [dragging, setDragging] = createSignal(false)
+  const [apart, setApart] = createSignal(false)
+  const [byKey, setByKey] = createSignal(false)
+  const [restSnap, setRestSnap] = createSignal(false)
+  const [motionMode, setMotionMode] = createSignal<"slide" | "drag" | "snap">("slide")
+  const [bud, setBud] = createSignal(0)
+  const [dragLens, setDragLens] = createSignal<TabDragLensResult | null>(null)
   const [listRect, setListRect] = createSignal<TabRect>()
   const [tabRects, setTabRects] = createSignal<Record<string, TabRect>>({})
-  let order: Array<{ value: string; disabled: boolean; instance: HostElement | undefined }> = []
+  let order: Array<{ value: string; disabled: boolean; instance: HostElement | undefined; onClick?: () => void }> = []
+  let suppressNextClick = false
   const value = () => (props.value !== undefined ? props.value : internal())
   const select = (next: string) => {
     if (props.value === undefined) setInternal(next)
@@ -611,6 +998,22 @@ export function GlassTabs(props: GlassTabsProps): JSX.Element {
   const state: GlassTabsState = {
     value,
     select,
+    pressed,
+    setPressed,
+    dragging,
+    setDragging,
+    apart,
+    setApart,
+    byKey,
+    setByKey,
+    restSnap,
+    setRestSnap,
+    motionMode,
+    setMotionMode,
+    bud,
+    triggerBud: () => setBud((b) => b + 1),
+    dragLens,
+    setDragLens,
     listRect,
     setListRect(rect) {
       if (!sameRect(listRect(), rect)) setListRect(rect)
@@ -619,12 +1022,14 @@ export function GlassTabs(props: GlassTabsProps): JSX.Element {
     setTabRect(tab, rect) {
       if (!sameRect(tabRects()[tab], rect)) setTabRects((prev) => ({ ...prev, [tab]: rect }))
     },
-    registerTab(tab, disabled, instance) {
+    tabOrder: () => order,
+    registerTab(tab, disabled, instance, onClick) {
       const existing = order.find((item) => item.value === tab)
       if (existing) {
         existing.disabled = disabled
         existing.instance = instance
-      } else order.push({ value: tab, disabled, instance })
+        existing.onClick = onClick
+      } else order.push({ value: tab, disabled, instance, onClick })
     },
     unregisterTab(tab) {
       order = order.filter((item) => item.value !== tab)
@@ -638,9 +1043,21 @@ export function GlassTabs(props: GlassTabsProps): JSX.Element {
     navigate(current, direction) {
       const target = nextGlassTab(order, current, direction)
       if (target === undefined) return
+      setByKey(true)
+      setRestSnap(true)
+      setApart(false)
+      setMotionMode("snap")
       select(target)
       const instance = order.find((tab) => tab.value === target)?.instance
       if (instance) renderer.focusElement?.(instance.id)
+    },
+    setSuppressNextClick(suppress) {
+      suppressNextClick = suppress
+    },
+    consumeSuppressClick() {
+      if (!suppressNextClick) return false
+      suppressNextClick = false
+      return true
     },
   }
   return createComponent(GlassTabsContext.Provider, {
@@ -657,80 +1074,396 @@ export function GlassTabs(props: GlassTabsProps): JSX.Element {
 export interface GlassTabListProps extends Omit<GlassLayerProps, "variant"> {}
 
 export function GlassTabList(props: GlassTabListProps): JSX.Element {
-  const [local, rest] = splitProps(props, ["style", "onLayout"])
+  const [local, rest] = splitProps(props, [
+    "style",
+    "children",
+    "onLayout",
+    "onMouseDown",
+    "onMouseMove",
+    "onMouseUp",
+    "onMouseLeave",
+  ])
   const state = tabsContext("GlassTabList")
-  return createComponent(
-    GlassLayer,
-    mergeProps({ defaults: { tintAlpha: 0.18, blur: 14, frost: 0.14 } }, rest, {
-      variant: "tinted" as const,
-      role: "tablist",
-      onLayout(event: EventPayload) {
-        const rect = layoutRect(event)
-        if (rect) state.setListRect(rect)
-        local.onLayout?.(event)
-      },
-      get style(): StyleDesc {
-        return {
-          position: "relative",
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 4,
-          padding: 4,
-          borderRadius: GLASS_RADII.tabList,
-          ...local.style,
+  const theme = useGlassTheme()
+  const [lenses, setLenses] = createSignal<Array<{ id: number; props: GlassLensProps }>>([])
+  const slot: TabListSlot = {
+    registerLens(id, lensProps) {
+      setLenses((prev) => {
+        const idx = prev.findIndex((item) => item.id === id)
+        if (idx >= 0) {
+          const next = prev.slice()
+          next[idx] = { id, props: lensProps }
+          return next
         }
-      },
-    }) as GlassLayerProps
-  )
+        return [...prev, { id, props: lensProps }]
+      })
+    },
+    unregisterLens(id) {
+      setLenses((prev) => prev.filter((item) => item.id !== id))
+    },
+  }
+
+  let dragActive = false
+  let dragDownX = 0
+  let dragMoved = false
+  let dragApart = false
+  let lastLens: TabDragLensResult | null = null
+  let holdTimer: ReturnType<typeof setTimeout> | undefined
+  const clearHoldTimer = () => {
+    if (holdTimer !== undefined) {
+      clearTimeout(holdTimer)
+      holdTimer = undefined
+    }
+  }
+  onCleanup(clearHoldTimer)
+
+  const computeAt = (pointerX: number): TabDragLensResult | null => {
+    const list = state.listRect()
+    if (!list) return null
+    const items = state
+      .tabOrder()
+      .map((entry) => {
+        const rect = state.tabRect(entry.value)
+        if (!rect) return null
+        return {
+          value: entry.value,
+          disabled: entry.disabled,
+          left: rect.x - list.x,
+          top: rect.y - list.y,
+          width: rect.width,
+          height: rect.height,
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+    return computeTabDragLens(pointerX - list.x, items, state.value())
+  }
+
+  const hitTabAt = (x: number, y?: number) => {
+    for (const entry of state.tabOrder()) {
+      const rect = state.tabRect(entry.value)
+      if (!rect) continue
+      if (
+        x >= rect.x &&
+        x <= rect.x + rect.width &&
+        (typeof y !== "number" || (y >= rect.y && y <= rect.y + rect.height))
+      ) {
+        return entry
+      }
+    }
+    return undefined
+  }
+
+  const armSuppressClick = () => {
+    state.setSuppressNextClick(true)
+    queueMicrotask(() => state.setSuppressNextClick(false))
+  }
+
+  const appearApart = (pointerX: number) => {
+    clearHoldTimer()
+    if (!dragActive || dragApart) return
+    const next = computeAt(pointerX)
+    if (!next) return
+    dragApart = true
+    lastLens = next
+    state.setApart(true)
+    state.setRestSnap(false)
+    state.setPressed(true)
+    state.setDragging(true)
+    state.setDragLens(next)
+    state.setMotionMode("snap")
+    state.triggerBud()
+    queueMicrotask(() => {
+      if (dragActive) state.setMotionMode("drag")
+    })
+  }
+
+  const finishScrub = (commit: boolean, releaseEvent?: EventPayload) => {
+    clearHoldTimer()
+    if (!dragActive) return
+    const wasMoved = dragMoved
+    const wasApart = dragApart
+    const finalLens = lastLens
+    dragActive = false
+    dragMoved = false
+    dragApart = false
+    lastLens = null
+    state.setDragging(false)
+    state.setDragLens(null)
+    state.setPressed(false)
+    state.setApart(false)
+    state.setMotionMode("slide")
+    if (commit && (wasMoved || wasApart) && finalLens) {
+      armSuppressClick()
+      state.setRestSnap(wasApart)
+      state.select(finalLens.targetValue)
+      if (!wasMoved) {
+        const hit = state.tabOrder().find((t) => t.value === finalLens.targetValue)
+        hit?.onClick?.()
+      }
+    } else if (commit && !wasMoved && !wasApart && releaseEvent && typeof releaseEvent.x === "number") {
+      const hit = hitTabAt(releaseEvent.x, releaseEvent.y)
+      if (hit && !hit.disabled) {
+        armSuppressClick()
+        state.setRestSnap(false)
+        state.select(hit.value)
+        hit.onClick?.()
+      } else {
+        state.setRestSnap(false)
+      }
+    } else {
+      state.setRestSnap(false)
+    }
+  }
+
+  return createComponent(GlassTabListSlotContext.Provider, {
+    value: slot,
+    get children() {
+      return createComponent(
+        GlassLayer,
+        mergeProps({ defaults: { tintAlpha: 0.18, blur: 14, frost: 0.14 } }, rest, {
+          variant: "tinted" as const,
+          role: "tablist",
+          onLayout(event: EventPayload) {
+            const rect = layoutRect(event)
+            if (rect) state.setListRect(rect)
+            local.onLayout?.(event)
+          },
+          onMouseDown(event: EventPayload) {
+            local.onMouseDown?.(event)
+            if (event.button !== 0 || typeof event.x !== "number") return
+            const hit = hitTabAt(event.x, event.y)
+            if (hit?.disabled) return
+            clearHoldTimer()
+            state.setByKey(false)
+            state.setRestSnap(false)
+            dragActive = true
+            dragDownX = event.x
+            dragMoved = false
+            dragApart = false
+            lastLens = null
+            state.setSuppressNextClick(false)
+            const downOnSelected = hit ? hit.value === state.value() : true
+            if (downOnSelected) {
+              state.setApart(false)
+              state.setPressed(true)
+              state.setMotionMode("slide")
+            } else {
+              const x = event.x
+              holdTimer = setTimeout(() => appearApart(x), GLASS_TABS_TIMING.holdMs)
+            }
+          },
+          onMouseMove(event: EventPayload) {
+            local.onMouseMove?.(event)
+            if (!dragActive || typeof event.x !== "number") return
+            if (!dragMoved) {
+              if (Math.abs(event.x - dragDownX) < GLASS_TABS_TIMING.dragThresholdPx) return
+              dragMoved = true
+              state.setSuppressNextClick(true)
+              if (holdTimer !== undefined) {
+                clearHoldTimer()
+                appearApart(event.x)
+              } else {
+                state.setDragging(true)
+              }
+            }
+            const next = computeAt(event.x)
+            if (next) {
+              lastLens = next
+              state.setDragLens(next)
+              state.setMotionMode("drag")
+            }
+          },
+          onMouseUp(event: EventPayload) {
+            local.onMouseUp?.(event)
+            finishScrub(true, event)
+          },
+          onMouseLeave(event: EventPayload) {
+            local.onMouseLeave?.(event)
+            if (dragActive) finishScrub(dragMoved)
+          },
+          get style(): StyleDesc {
+            return {
+              position: "relative",
+              display: "flex",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              padding: 4,
+              borderRadius: GLASS_RADII.tabList,
+              ...local.style,
+            }
+          },
+          get children() {
+            // Pass 1 resting pill beneath tabs + tabs + Pass 3 clear magnifying GlassLens above tabs.
+            return [
+              createComponent(SolidShow, {
+                get when() { return lenses().length > 0 },
+                get children() { return renderGlassRestingPill() },
+              }),
+              local.children,
+              renderFor({
+                get each() { return lenses() },
+                children: (entry) => renderGlassLens(entry.props),
+              }),
+            ] as unknown as JSX.Element
+          },
+        }) as GlassLayerProps
+      )
+    },
+  })
+}
+
+function renderGlassRestingPill(): JSX.Element {
+  const state = tabsContext("GlassRestingPill")
+  const theme = useGlassTheme()
+  const restTarget = () => {
+    const list = state.listRect()
+    if (!list) return undefined
+    if (state.apart()) {
+      const value = state.value()
+      const rect = value === undefined ? undefined : state.tabRect(value)
+      if (!rect) return undefined
+      return {
+        left: rect.x - list.x,
+        top: rect.y - list.y,
+        width: rect.width,
+        height: rect.height,
+      }
+    }
+    const d = state.dragLens()
+    if (d) return d
+    const value = state.value()
+    const rect = value === undefined ? undefined : state.tabRect(value)
+    if (!rect) return undefined
+    return {
+      left: rect.x - list.x,
+      top: rect.y - list.y,
+      width: rect.width,
+      height: rect.height,
+    }
+  }
+  return createComponent(Show, {
+    get when() { return restTarget() !== undefined && state.listRect() !== undefined },
+    keyed: true,
+    get children() {
+      return jsx("div", {
+        get style(): StyleDesc {
+          const rect = restTarget()!
+          return {
+            position: "absolute",
+            pointerEvents: "none",
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          }
+        },
+        get children() {
+          return createComponent(GlassLayer, {
+            variant: "clear",
+            bendMode: "edge",
+            reducedTransparency: true,
+            openOpacity: 0,
+            animateBounds: true,
+            get motionPosition() {
+              const rect = restTarget()!
+              return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 }
+            },
+            get motionMode() {
+              return state.byKey() || state.restSnap() ? "snap" : state.motionMode()
+            },
+            get pressed() { return state.pressed() || state.dragging() || state.apart() },
+            pressScale: 0.14,
+            travelScale: { x: 0.12, y: 0.35 },
+            get surfaceColor() {
+              return theme.appearance === "dark"
+                ? "rgba(255, 255, 255, 0.22)"
+                : "rgba(255, 255, 255, 0.90)"
+            },
+            borderWidth: 0,
+            outlineWidth: 0,
+            shadowOpacity: 0,
+            style: {
+              width: "100%",
+              height: "100%",
+              borderRadius: GLASS_RADII.tab,
+              pointerEvents: "none",
+            },
+          })
+        },
+      })
+    },
+  })
 }
 
 export interface GlassLensProps extends Omit<GlassLayerProps, "variant" | "children"> {}
 
-export function GlassLens(props: GlassLensProps): JSX.Element {
+let nextLensId = 1
+
+function renderGlassLens(props: GlassLensProps): JSX.Element {
   const [local, rest] = splitProps(props, ["style"])
   const state = tabsContext("GlassLens")
   const theme = useGlassTheme()
-  const active = () => {
+  const target = () => {
+    const list = state.listRect()
+    if (!list) return undefined
+    const d = state.dragLens()
+    if (d) return d
     const value = state.value()
-    return value === undefined ? undefined : state.tabRect(value)
+    const rect = value === undefined ? undefined : state.tabRect(value)
+    if (!rect) return undefined
+    return {
+      left: rect.x - list.x,
+      top: rect.y - list.y,
+      width: rect.width,
+      height: rect.height,
+    }
   }
   return createComponent(Show, {
     // Wait for the list too, or the lens springs in from (0, 0).
-    get when() { return active() !== undefined && state.listRect() !== undefined },
+    get when() { return target() !== undefined && state.listRect() !== undefined },
     keyed: true,
     get children() {
-      return createComponent(motion.div, {
-        get animate() { return { width: active()!.width, height: active()!.height } },
-        get transition() {
-          return {
-            duration: theme.reducedMotion || props.reducedMotion ? 0 : 0.28,
-            ease: [0.22, 1.18, 0.36, 1] as [number, number, number, number],
-          }
-        },
+      return jsx("div", {
         get style(): StyleDesc {
-          const rect = active()!
-          const list = state.listRect()
+          const rect = target()!
           return {
             position: "absolute",
             pointerEvents: "none",
-            left: list ? rect.x - list.x : 0,
-            top: list ? rect.y - list.y : 0,
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
           }
         },
         get children() {
           return createComponent(
             GlassLayer,
-            mergeProps({ defaults: GLASS_OPTICS_PRESETS.lens }, rest, {
+            mergeProps({ defaults: GLASS_OPTICS_PRESETS.lens }, {
+              get pressed() { return state.pressed() || state.dragging() || state.apart() },
+              restOpacity: 0,
+              restFrost: 0,
+              travelScale: { x: 0.12, y: 0.35 },
+              saturation: 1.25,
+              cursorLight: true,
+            }, rest, {
               variant: "lens" as const,
               bendMode: "bezel" as const,
+              animateBounds: true,
               get motionPosition() {
-                const rect = active()!
-                const list = state.listRect()
-                return { x: list ? rect.x - list.x : 0, y: list ? rect.y - list.y : 0 }
+                const rect = target()!
+                return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 }
               },
+              get motionMode() { return state.motionMode() },
+              get bud() { return state.bud() },
               get style(): StyleDesc {
-                return { width: "100%", height: "100%", borderRadius: GLASS_RADII.tab, ...local.style }
+                return {
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: GLASS_RADII.tab,
+                  pointerEvents: "none",
+                  ...local.style,
+                }
               },
             }) as GlassLayerProps
           )
@@ -738,6 +1471,15 @@ export function GlassLens(props: GlassLensProps): JSX.Element {
       })
     },
   })
+}
+
+export function GlassLens(props: GlassLensProps): JSX.Element {
+  const slot = useContext(GlassTabListSlotContext)
+  if (!slot) return renderGlassLens(props)
+  const id = nextLensId++
+  slot.registerLens(id, props)
+  onCleanup(() => slot.unregisterLens(id))
+  return [] as unknown as JSX.Element
 }
 
 export interface GlassTabProps {
@@ -754,12 +1496,22 @@ export function GlassTab(props: GlassTabProps): JSX.Element {
   const selected = () => state.value() === props.value
   const disabled = () => props.disabled ?? false
   const [tab, setTab] = createSignal<HostElement>()
-  createRenderEffect(() => state.registerTab(props.value, disabled(), tab()))
+  createRenderEffect(() => state.registerTab(props.value, disabled(), tab(), props.onClick))
   onCleanup(() => state.unregisterTab(props.value))
   const activate = () => {
     state.select(props.value)
     props.onClick?.()
   }
+  const isHighlighted = () => {
+    const d = state.dragLens()
+    return d ? d.targetValue === props.value : selected()
+  }
+  const labelDuration = () =>
+    theme.reducedMotion || state.byKey()
+      ? 0
+      : state.dragging() || state.apart()
+        ? 0.14
+        : 0.24
   return jsx("div", {
     ref: setTab,
     role: "tab",
@@ -771,16 +1523,27 @@ export function GlassTab(props: GlassTabProps): JSX.Element {
       if (rect) state.setTabRect(props.value, rect)
     },
     onClick() {
-      if (!disabled()) activate()
+      if (disabled()) return
+      if (state.consumeSuppressClick()) return
+      state.setByKey(false)
+      state.setRestSnap(false)
+      state.setMotionMode("slide")
+      activate()
     },
     onKeyDown(event: KeyEvent) {
       if (disabled()) return
       const direction = glassTabDirection(event.key)
       if (direction) state.navigate(props.value, direction)
-      else if (isGlassActivateKey(event.key)) activate()
+      else if (isGlassActivateKey(event.key)) {
+        state.setByKey(true)
+        state.setRestSnap(true)
+        state.setMotionMode("snap")
+        activate()
+      }
     },
     get style(): StyleDesc {
       return {
+        position: "relative",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
@@ -789,18 +1552,36 @@ export function GlassTab(props: GlassTabProps): JSX.Element {
         paddingRight: 16,
         height: 34,
         borderRadius: GLASS_RADII.tab,
-        cursor: disabled() ? "default" : "pointer",
+        cursor: disabled() ? "default" : state.dragging() ? "grabbing" : "pointer",
         opacity: disabled() ? 0.45 : 1,
         userSelect: "none",
         ...props.style,
       }
     },
     get children() {
-      return textOr(props.children, () => ({
-        color: selected() ? theme.surface.textColor : theme.surface.mutedTextColor,
-        fontSize: 13,
-        fontWeight: selected() ? "600" : "500",
-      }))
+      return createComponent(motion.div, {
+        initial: false,
+        get animate() { return { opacity: isHighlighted() ? 1 : 0.56 } },
+        get transition() {
+          return {
+            duration: labelDuration(),
+            ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+          }
+        },
+        style: {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        get children() {
+          return textOr(props.children, () => ({
+            color: theme.surface.textColor,
+            fontSize: 13,
+            fontWeight: "600",
+          }))
+        },
+      })
     },
   })
 }
@@ -860,15 +1641,18 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
   const [internal, setInternal] = createSignal(props.defaultChecked ?? false)
   const [pressed, setPressed] = createSignal(false)
   const drag = new GlassSwitchDrag()
-  const [dragLeft, setDragLeft] = createSignal<number | undefined>()
+  const [dragState, setDragState] = createSignal<{ left: number; overshoot: number } | undefined>()
   const checked = () => (props.checked !== undefined ? props.checked : internal())
   const disabled = () => props.disabled ?? false
   const metrics = () => SWITCH_METRICS[props.size ?? "md"]
+  const minLeft = () => metrics().pad
+  const maxLeft = () => metrics().width - metrics().knobWidth - metrics().pad
+  const travelSpan = () => Math.max(1, maxLeft() - minLeft())
   createRenderEffect(() => {
     if (!disabled()) return
     drag.cancel()
     setPressed(false)
-    setDragLeft(undefined)
+    setDragState(undefined)
   })
   const commit = (next: boolean) => {
     if (disabled() || next === checked()) return
@@ -876,11 +1660,17 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
     props.onCheckedChange?.(next)
   }
   const toggle = () => commit(!checked())
-  const settledLeft = () => {
-    const m = metrics()
-    return checked() ? m.width - m.knobWidth - m.pad : m.pad
-  }
-  const thumbLeft = () => !disabled() && dragLeft() !== undefined ? dragLeft()! : settledLeft()
+  const settledLeft = () => (checked() ? maxLeft() : minLeft())
+  const isDragging = () => !disabled() && dragState() !== undefined
+  const thumbLeft = () => (isDragging() ? dragState()!.left : settledLeft())
+  const visualLeft = () => thumbLeft() + (isDragging() && !theme.reducedMotion ? dragState()!.overshoot : 0)
+  const trackFraction = () =>
+    isDragging()
+      ? Math.max(0, Math.min(1, (thumbLeft() - minLeft()) / travelSpan()))
+      : checked()
+        ? 1
+        : 0
+
   return jsx("div", {
     ref(element: HostElement) { props.ref?.(element) },
     role: "switch",
@@ -905,18 +1695,19 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
     // arrives after the pointer leaves the switch.
     onMouseMove(event: EventPayload) {
       if (disabled() || typeof event.x !== "number") return
-      const m = metrics()
-      setDragLeft(drag.move(event.x, m.pad, m.width - m.knobWidth - m.pad))
+      const next = drag.move(event.x, minLeft(), maxLeft())
+      if (next === undefined) return
+      setDragState({ left: next, overshoot: drag.getOvershoot() })
     },
     onMouseUp(event: EventPayload) {
       if (event.button !== 0) return
       const m = metrics()
       if (!disabled() && typeof event.x === "number") {
-        drag.move(event.x, m.pad, m.width - m.knobWidth - m.pad)
+        drag.move(event.x, minLeft(), maxLeft())
       }
-      const position = drag.end()
+      const position = drag.end({ min: minLeft(), max: maxLeft() })
       setPressed(false)
-      setDragLeft(undefined)
+      setDragState(undefined)
       if (position !== undefined) commit(position > (m.width - m.knobWidth) / 2)
     },
     get style(): StyleDesc {
@@ -929,7 +1720,7 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
         width: m.width,
         height: m.height,
         borderRadius: GLASS_RADII.pill,
-        backgroundColor: checked() ? props.accentColor ?? "#34c759" : theme.surface.trackColor,
+        backgroundColor: theme.surface.trackColor,
         cursor: disabled() ? "default" : "pointer",
         opacity: disabled() ? 0.5 : 1,
         userSelect: "none",
@@ -937,44 +1728,100 @@ export function GlassSwitch(props: GlassSwitchProps): JSX.Element {
       }
     },
     get children() {
-      return jsx("div", {
-        get style(): StyleDesc {
-          const m = metrics()
-          return {
-            position: "absolute",
-            left: thumbLeft(),
-            top: m.pad,
-            width: m.knobWidth,
-            height: m.knobHeight,
-            pointerEvents: "none",
-          }
-        },
-        get children() {
-          return createComponent(GlassLayer, {
-            defaults: { ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 },
-            variant: "lens",
-            bendMode: "bezel",
-            get motionPosition() {
-              const m = metrics()
-              return { x: thumbLeft(), y: m.pad }
-            },
-            get pressed() { return pressed() },
-            get disabled() { return disabled() },
-            // Not interactive: a hitbox on the knob would hide the press from
-            // the switch underneath. The switch drives `pressed` instead.
-            interactive: false,
-            get style(): StyleDesc {
-              const m = metrics()
-              return {
-                width: m.knobWidth,
-                height: m.knobHeight,
-                borderRadius: GLASS_RADII.thumb,
-                pointerEvents: "none",
-              }
-            },
-          })
-        },
-      })
+      return [
+        createComponent(motion.div, {
+          initial: false,
+          get animate() { return { opacity: trackFraction() } },
+          get transition() {
+            return {
+              duration: isDragging() || theme.reducedMotion ? 0 : 0.22,
+              ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+            }
+          },
+          get style(): StyleDesc {
+            return {
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: GLASS_RADII.pill,
+              backgroundColor: props.accentColor ?? "#34c759",
+              pointerEvents: "none",
+            }
+          },
+        }),
+        jsx("div", {
+          get style(): StyleDesc {
+            const m = metrics()
+            return {
+              position: "absolute",
+              left: visualLeft(),
+              top: m.pad,
+              width: m.knobWidth,
+              height: m.knobHeight,
+              pointerEvents: "none",
+            }
+          },
+          get children() {
+            return [
+              createComponent(GlassLayer, {
+                reducedTransparency: true,
+                openOpacity: 0,
+                surfaceColor: "#ffffff",
+                borderWidth: 0,
+                outlineWidth: 0,
+                shadowOpacity: 0.04,
+                shadowSoftness: 10,
+                shadowOffset: 4,
+                get motionPosition() {
+                  const m = metrics()
+                  return { x: visualLeft(), y: m.pad }
+                },
+                get motionMode() { return isDragging() ? "drag" : "slide" },
+                get pressed() { return pressed() },
+                get disabled() { return disabled() },
+                interactive: false,
+                style: {
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  borderRadius: GLASS_RADII.thumb,
+                  pointerEvents: "none",
+                },
+              }),
+              createComponent(GlassLayer, {
+                defaults: { ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 },
+                variant: "lens",
+                bendMode: "bezel",
+                tintColor: "#ffffff",
+                restFrost: 0,
+                restOpacity: 0,
+                get motionPosition() {
+                  const m = metrics()
+                  return { x: visualLeft(), y: m.pad }
+                },
+                get motionMode() { return isDragging() ? "drag" : "slide" },
+                get pressed() { return pressed() },
+                cursorLight: true,
+                get disabled() { return disabled() },
+                interactive: false,
+                get style(): StyleDesc {
+                  const m = metrics()
+                  return {
+                    width: m.knobWidth,
+                    height: m.knobHeight,
+                    borderRadius: GLASS_RADII.thumb,
+                    pointerEvents: "none",
+                  }
+                },
+              }),
+            ] as unknown as JSX.Element
+          },
+        }),
+      ] as unknown as JSX.Element
     },
   })
 }
@@ -1014,10 +1861,14 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     clampGlassSliderValue(props.defaultValue ?? 0, min(), max(), step())
   )
   const [dragging, setDragging] = createSignal(false)
+  let grabOffset = 0
   // Disabling ends the drag, like GlassSwitch: re-enabling before release must
   // not resume a press that started before.
   createRenderEffect(() => {
-    if (disabled()) setDragging(false)
+    if (disabled()) {
+      grabOffset = 0
+      setDragging(false)
+    }
   })
   const [track, setTrack] = createSignal<{ x: number; width: number }>()
   const value = () =>
@@ -1039,6 +1890,7 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     const span = max() > min() ? max() - min() : 1
     return Math.min(1, Math.max(0, (value() - min()) / span))
   }
+  const thumbLeft = () => Math.max(0, (width() - THUMB_WIDTH) * ratio())
   const commit = (raw: number) => {
     if (disabled()) return
     const next = clampGlassSliderValue(raw, min(), max(), step())
@@ -1046,9 +1898,9 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     if (props.value === undefined) setInternal(next)
     props.onValueChange?.(next)
   }
-  const updateFromX = (clientX: number) => {
+  const updateFromX = (clientX: number, offset = 0) => {
     const usable = Math.max(1, width() - THUMB_WIDTH)
-    const local = clientX - (track()?.x ?? 0) - THUMB_WIDTH * 0.5
+    const local = clientX - offset - (track()?.x ?? 0) - THUMB_WIDTH * 0.5
     const t = Math.min(1, Math.max(0, local / usable))
     const span = max() > min() ? max() - min() : 1
     commit(min() + t * span)
@@ -1078,17 +1930,37 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
     onMouseDown(event: EventPayload) {
       if (disabled() || event.button !== 0) return
       setDragging(true)
-      if (typeof event.x === "number") updateFromX(event.x)
+      if (typeof event.x === "number") {
+        const absThumbLeft = (track()?.x ?? 0) + thumbLeft()
+        if (event.x >= absThumbLeft - 8 && event.x <= absThumbLeft + THUMB_WIDTH + 8) {
+          grabOffset = event.x - (absThumbLeft + THUMB_WIDTH * 0.5)
+        } else {
+          grabOffset = 0
+          updateFromX(event.x, 0)
+        }
+      }
     },
     onMouseMove(event: EventPayload) {
       if (disabled() || !dragging()) return
-      if (typeof event.x === "number") updateFromX(event.x)
+      if (typeof event.x === "number") updateFromX(event.x, grabOffset)
     },
     onMouseUp(event: EventPayload) {
-      if (event.button === 0) setDragging(false)
+      if (event.button === 0) {
+        grabOffset = 0
+        setDragging(false)
+      }
     },
     onKeyDown(event: KeyEvent) {
       if (disabled()) return
+      const span = max() > min() ? max() - min() : 1
+      if (event.key === "pageup" || event.key === "PageUp") {
+        commit(value() + Math.max(step(), span / 10))
+        return
+      }
+      if (event.key === "pagedown" || event.key === "PageDown") {
+        commit(value() - Math.max(step(), span / 10))
+        return
+      }
       const next = glassSliderKeyValue(event.key, value(), min(), max(), step())
       if (next !== undefined) commit(next)
     },
@@ -1100,7 +1972,7 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
         alignItems: "center",
         width: 220,
         height: 32,
-        cursor: disabled() ? "default" : "pointer",
+        cursor: disabled() ? "default" : dragging() ? "grabbing" : "grab",
         opacity: disabled() ? 0.5 : 1,
         userSelect: "none",
         ...props.style,
@@ -1120,13 +1992,25 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
               pointerEvents: "none",
             }
           },
-          children: jsx("div", {
+          children: createComponent(motion.div, {
+            initial: false,
+            get animate() {
+              const r = ratio()
+              const w = width()
+              return { width: r <= 0 ? 0 : r >= 1 ? w : thumbLeft() + THUMB_WIDTH * 0.5 }
+            },
+            get transition() {
+              return {
+                duration: dragging() || theme.reducedMotion || !widthMeasured() ? 0 : 0.24,
+                ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+              }
+            },
             get style(): StyleDesc {
               return {
-                width: `${(ratio() * 100).toFixed(2)}%` as `${number}%`,
                 height: "100%",
                 borderRadius: GLASS_RADII.pill,
                 backgroundColor: props.accentColor ?? "#0a84ff",
+                pointerEvents: "none",
               }
             },
           }),
@@ -1136,29 +2020,62 @@ export function GlassRangeSlider(props: GlassRangeSliderProps): JSX.Element {
             return {
               position: "absolute",
               top: 4,
-              left: Math.max(0, (width() - THUMB_WIDTH) * ratio()),
+              left: thumbLeft(),
               width: THUMB_WIDTH,
               height: THUMB_HEIGHT,
               pointerEvents: "none",
             }
           },
-          children: createComponent(GlassLayer, {
-            defaults: GLASS_OPTICS_PRESETS.thumb,
-            variant: "lens",
-            bendMode: "bezel",
-            get motionPosition() { return widthMeasured() ? { x: Math.max(0, (width() - THUMB_WIDTH) * ratio()), y: 4 } : undefined },
-            get pressed() { return dragging() },
-            get disabled() { return disabled() },
-            // Not interactive: a hitbox on the thumb would hide the press from
-            // the slider underneath. The slider drives `pressed` instead.
-            interactive: false,
-            style: {
-              width: THUMB_WIDTH,
-              height: THUMB_HEIGHT,
-              borderRadius: GLASS_RADII.thumb,
-              pointerEvents: "none",
-            },
-          }),
+          get children() {
+            return [
+              createComponent(GlassLayer, {
+                reducedTransparency: true,
+                openOpacity: 0,
+                surfaceColor: "#ffffff",
+                borderWidth: 0,
+                outlineWidth: 0,
+                shadowOpacity: 0.04,
+                shadowSoftness: 10,
+                shadowOffset: 4,
+                get motionPosition() { return widthMeasured() ? { x: thumbLeft(), y: 4 } : undefined },
+                get motionMode() { return dragging() ? "drag" : "slide" },
+                get pressed() { return dragging() },
+                get disabled() { return disabled() },
+                interactive: false,
+                style: {
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  borderRadius: GLASS_RADII.thumb,
+                  pointerEvents: "none",
+                },
+              }),
+              createComponent(GlassLayer, {
+                defaults: GLASS_OPTICS_PRESETS.thumb,
+                variant: "lens",
+                bendMode: "bezel",
+                tintColor: "#ffffff",
+                restFrost: 0,
+                restOpacity: 0,
+                pressScale: 0.58,
+                travelScale: { x: 0.58, y: 0.58 },
+                get motionPosition() { return widthMeasured() ? { x: thumbLeft(), y: 4 } : undefined },
+                get motionMode() { return dragging() ? "drag" : "slide" },
+                get pressed() { return dragging() },
+                cursorLight: true,
+                get disabled() { return disabled() },
+                interactive: false,
+                style: {
+                  width: THUMB_WIDTH,
+                  height: THUMB_HEIGHT,
+                  borderRadius: GLASS_RADII.thumb,
+                  pointerEvents: "none",
+                },
+              }),
+            ] as unknown as JSX.Element
+          },
         }),
       ] as unknown as JSX.Element
     },
@@ -1177,7 +2094,7 @@ interface GlassDialogMetaContextValue {
   onDismissAttempt?: (reason: "escape" | "outside-press") => void
   setPendingReason(reason?: DialogOpenChangeDetails["reason"]): void
   setPendingReturnValue(returnValue?: string): void
-  closeWith(returnValue?: string): void
+  closeWith(returnValue?: string, reason?: DialogOpenChangeDetails["reason"]): void
 }
 
 const GlassDialogMetaContext = createContext<GlassDialogMetaContextValue>({
@@ -1267,8 +2184,11 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
         ? ctrlOpen()
         : internalOpen()
 
-  const closeWith = (returnValue?: string) => {
-    pendingReason = "close-button"
+  const closeWith = (
+    returnValue?: string,
+    reason: DialogOpenChangeDetails["reason"] = "close-button"
+  ) => {
+    pendingReason = reason
     pendingReturnValue = returnValue
     if (local.controller) {
       local.controller.close(returnValue)
@@ -1281,7 +2201,7 @@ export function GlassDialog(props: GlassDialogProps): JSX.Element {
     if (local.open === undefined) {
       setInternalOpen(false)
     }
-    local.onOpenChange?.(false, { reason: "close-button", returnValue })
+    local.onOpenChange?.(false, { reason, returnValue })
   }
 
   const meta: GlassDialogMetaContextValue = {
@@ -1379,39 +2299,61 @@ export function GlassDialogBackdrop(props: GlassDialogBackdropProps): JSX.Elemen
   const theme = useGlassTheme()
   const resolvedTempo = useGlassTempo()
   const meta = useContext(GlassDialogMetaContext)
-  return createComponent(
-    DialogBackdrop,
-    mergeProps(rest, {
-      onMouseDown(event: EventPayload) {
-        if (meta.alert() || !meta.dismissible()) {
-          meta.onDismissAttempt?.("outside-press")
-        } else if (!meta.disablePointerDismissal()) {
-          meta.setPendingReason("outside-press")
-        }
-        local.onMouseDown?.(event)
-      },
-      get style(): StyleDesc {
-        const bg =
-          local.dim !== undefined
-            ? local.dim <= 0
-              ? "transparent"
-              : theme.appearance === "dark"
-                ? `rgba(2, 6, 23, ${local.dim})`
-                : `rgba(15, 23, 42, ${local.dim})`
-            : theme.surface.backdropScrim
-        return {
-          position: "absolute",
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-          backgroundColor: bg,
-          borderRadius: local.inline ? GLASS_RADII.card : undefined,
-          ...local.style,
-        }
-      },
-    })
-  )
+  return createComponent(motion.div, {
+    get initial() { return theme.reducedMotion ? false : { opacity: 0 } },
+    animate: { opacity: 1 },
+    get transition() {
+      return {
+        duration: theme.reducedMotion
+          ? 0
+          : glassDurationMs(200, 140, resolvedTempo()) / 1000,
+        ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+      }
+    },
+    style: {
+      position: "absolute",
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      backgroundColor: "transparent",
+    },
+    get children() {
+      return createComponent(
+        DialogBackdrop,
+        mergeProps(rest, {
+          onMouseDown(event: EventPayload) {
+            if (meta.alert() || !meta.dismissible()) {
+              meta.onDismissAttempt?.("outside-press")
+            } else if (!meta.disablePointerDismissal()) {
+              meta.setPendingReason("outside-press")
+            }
+            local.onMouseDown?.(event)
+          },
+          get style(): StyleDesc {
+            const bg =
+              local.dim !== undefined
+                ? local.dim <= 0
+                  ? "transparent"
+                  : theme.appearance === "dark"
+                    ? `rgba(2, 6, 23, ${local.dim})`
+                    : `rgba(15, 23, 42, ${local.dim})`
+                : theme.surface.backdropScrim
+            return {
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              backgroundColor: bg,
+              borderRadius: local.inline ? GLASS_RADII.card : undefined,
+              ...local.style,
+            }
+          },
+        })
+      )
+    },
+  })
 }
 
 export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
@@ -1437,9 +2379,16 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
       get "aria-modal"() { return meta.alert() || undefined },
       onKeyDown(event: KeyEvent) {
         local.onKeyDown?.(event)
-        if (event.key === "escape" && !event.defaultPrevented && !meta.dismissible()) {
+        if (event.defaultPrevented) return
+        const isCmdDot = Boolean(event.modifiers?.cmd && (event.key === "." || event.keyChar === "."))
+        if ((event.key === "escape" || isCmdDot) && !meta.dismissible()) {
           event.preventDefault()
           meta.onDismissAttempt?.("escape")
+          return
+        }
+        if (isCmdDot && meta.dismissible()) {
+          event.preventDefault()
+          meta.closeWith(undefined, "escape")
         }
       },
       get style(): StyleDesc {
@@ -1493,7 +2442,7 @@ export function GlassDialogPopup(props: GlassDialogPopupProps): JSX.Element {
                 return {
                   duration: theme.reducedMotion
                     ? 0
-                    : glassDurationMs(180, QUICK.swapMs, resolvedTempo()) / 1000,
+                    : glassDurationMs(180, 120, resolvedTempo()) / 1000,
                   delay: theme.reducedMotion ? 0 : 0.04,
                   ease: "easeOut" as const,
                 }
@@ -1563,14 +2512,21 @@ export function GlassDialogContent(props: GlassDialogContentProps): JSX.Element 
 
 export function GlassDialogIcon(props: HostProps & { children?: JSX.Element }): JSX.Element {
   const [local, rest] = splitProps(props, ["style", "children"])
+  const theme = useGlassTheme()
   return jsx(
     "div",
     mergeProps(rest, {
       get style(): StyleDesc {
+        const tintBg =
+          theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
         return {
           display: "flex",
           alignItems: "center",
-          justifyContent: "flex-start",
+          justifyContent: "center",
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          backgroundColor: tintBg,
           marginBottom: 2,
           ...local.style,
         }

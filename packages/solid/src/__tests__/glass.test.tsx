@@ -19,6 +19,7 @@ import {
   GlassButtonGroupText,
   GlassCard,
   GlassCheckbox,
+  GlassDateReel,
   GlassDialog,
   GlassDialogBackdrop,
   GlassDialogClose,
@@ -36,6 +37,7 @@ import {
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
   GlassEffectContainer,
+  GlassGatherHost,
   GlassInput,
   GlassInputError,
   GlassLayer,
@@ -62,6 +64,7 @@ import {
   GlassPopupText,
   GlassProvider,
   GlassRangeSlider,
+  GlassReveal,
   GlassSearch,
   GlassSelect,
   GlassSelectContent,
@@ -69,6 +72,7 @@ import {
   GlassSelectTrigger,
   GlassSelectValue,
   GlassSlideToConfirm,
+  GlassSwap,
   GlassSweepHost,
   GlassSwitch,
   GlassTab,
@@ -82,6 +86,7 @@ import {
   GlassToastTitle,
   GlassToaster,
   SWEEP,
+  cancelGlassGather,
   cancelGlassSweep,
   createAccordionController,
   createDialogController,
@@ -228,13 +233,15 @@ describe("Solid glass host contracts", () => {
         setReduce(value)
         root.flush()
         const glass = [...elements.values()].filter((el) => el.type === "glass")
-        expect(glass.length).toBe(2)
-        for (const el of glass) {
+        expect(glass.length).toBe(3)
+        for (const el of glass.filter((item) => item.props.openOpacity !== 0)) {
           expect(!!el.props.reducedMotion).toBe(value)
           expect(!!el.props.reducedTransparency).toBe(value)
         }
         const moving = [...elements.values()].filter((el) => el.props.motionPosition)
-        expect(moving.length).toBe(1)
+        expect(moving.length).toBe(2)
+        expect(moving[0]!.props.openOpacity).toBe(0)
+        expect(moving[1]!.props.restOpacity).toBe(0)
         expect(moving[0]!.props.motionPosition).toEqual({ x: 2, y: 2 })
       }
     } finally {
@@ -428,7 +435,7 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
       app.renderer.flush()
     }
     settle()
-    expect(app.renderer.findByType("glass")).toHaveLength(2)
+    expect(app.renderer.findByType("glass")).toHaveLength(3)
     expect(app.renderer.getAllText()).toContain("Panel one")
 
     const tabOf = (label: string) => {
@@ -448,18 +455,62 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
 
     // The lens animates onto the selected tab.
     settle()
-    app.renderer.clockFastForward(1000)
-    settle()
-    const lens = app.renderer.findByType("glass")[1]!
+    for (let i = 0; i < 10; i++) {
+      app.renderer.clockFastForward(50)
+      settle()
+    }
+    const tablist = app.renderer.findByType("glass")[0]!
+    const restPill = app.renderer.findByType("glass")[1]!
+    const lens = app.renderer.findByType("glass")[2]!
+    expect(restPill.customProps.openOpacity).toBe(0)
+    expect(restPill.customProps.reducedTransparency).toBe(true)
+    const firstChild = app.renderer.getElement(tablist.children[0]!)!
+    expect(firstChild.children).toContain(restPill.id)
+    expect(lens.customProps.bendMode).toBe("bezel")
+    expect(lens.customProps.restOpacity).toBe(0)
+    expect(lens.customProps.restFrost).toBe(0)
+    expect(lens.customProps.animateBounds).toBe(true)
+    expect(lens.customProps.motionMode).toBe("slide")
+    const lastChild = app.renderer.getElement(tablist.children[tablist.children.length - 1]!)!
+    expect(lastChild.children).toContain(lens.id)
     const lensBounds = app.renderer.getElementBounds(lens.id)!
     const twoNow = app.renderer.getElementBounds(two.id)!
     expect(lensBounds.x).toBeCloseTo(twoNow.x, 0)
     expect(lensBounds.width).toBeCloseTo(twoNow.width, 0)
+
+    // Drag scrub across tabs from Two back to One selects One smoothly on release.
+    const oneNow = app.renderer.getElementBounds(tabOf("One").id)!
+    app.renderer.nativeSimulateMouseDown(
+      twoNow.x + twoNow.width / 2,
+      twoNow.y + twoNow.height / 2
+    )
+    app.renderer.nativeSimulateMouseMove(
+      oneNow.x + oneNow.width / 2,
+      oneNow.y + oneNow.height / 2,
+      0
+    )
+    expect(app.renderer.findByType("glass")[2]!.customProps.motionMode).toBe("drag")
+    app.renderer.nativeSimulateMouseUp(
+      oneNow.x + oneNow.width / 2,
+      oneNow.y + oneNow.height / 2
+    )
+    settle()
+    expect(value()).toBe("one")
+    app.renderer.clockFastForward(1000)
+    settle()
+
+    // Re-select Two before arrow key check.
+    app.renderer.nativeSimulateClick(
+      twoNow.x + twoNow.width / 2,
+      twoNow.y + twoNow.height / 2
+    )
+    expect(value()).toBe("two")
     app.renderer.clockResume()
 
-    // The disabled tab is skipped, so Right wraps back to the first tab.
+    // The disabled tab is skipped, so Right wraps back to the first tab with motionMode: "snap".
     app.renderer.nativeSimulateKeyDown(two.id, "right")
     expect(value()).toBe("one")
+    expect(app.renderer.findByType("glass")[2]!.customProps.motionMode).toBe("snap")
     app.unmount()
   })
 
@@ -477,7 +528,9 @@ describe.skipIf(!hasNativeTestRenderer)("Solid Liquid Glass", () => {
         />
       </div>
     ))
-    const [knob, thumb] = app.renderer.findByType("glass")
+    const glasses = app.renderer.findByType("glass")
+    const knob = glasses[0]
+    const thumb = glasses[2]
     const knobBounds = app.renderer.getElementBounds(knob!.id)!
     const thumbBounds = app.renderer.getElementBounds(thumb!.id)!
 
@@ -988,7 +1041,7 @@ describe("Solid Liquid Glass extended suite", () => {
     }
   })
 
-  it("supports GlassMenu CheckboxItem, RadioGroup/RadioItem, Shortcut, and Submenu", () => {
+  it("supports GlassMenu CheckboxItem, RadioGroup/RadioItem, Shortcut, and Submenu", async () => {
     const h = createSolidMockHarness()
     const radios: string[] = []
     const [checked, setChecked] = createSignal(false)
@@ -1039,6 +1092,11 @@ describe("Solid Liquid Glass extended suite", () => {
         .findByRole("menuitem")
         .find((el) => el.props["aria-expanded"] !== undefined)!
       h.emit(subTrigger.id, "mouseEnter")
+      h.emit(subTrigger.id, "mouseLeave")
+      await new Promise((r) => setTimeout(r, 110))
+      expect(h.getAllText()).not.toContain("Rotate 90°")
+      h.emit(subTrigger.id, "mouseEnter")
+      await new Promise((r) => setTimeout(r, 110))
       expect(h.getAllText()).toContain("Rotate 90°")
     } finally {
       h.unmount()
@@ -1065,6 +1123,8 @@ describe("Solid Liquid Glass extended suite", () => {
         </GlassActionButton>
       ))
       let glassEl = h.findByType("glass")[0]!
+      expect(glassEl.props.animateBounds).toBe(true)
+      expect(glassEl.props.pulseHold).toBe(0.45)
       expect(Array.isArray(glassEl.props.droplets)).toBe(true)
       expect((glassEl.props.droplets as unknown[]).length).toBe(1)
 
@@ -1076,19 +1136,19 @@ describe("Solid Liquid Glass extended suite", () => {
 
       await flushAsync(20)
       h.root.flush()
-      expect(h.getAllText()).toContain("Saved")
+      expect(h.getAllText().join("")).toContain("Saved")
 
       setRk(2)
       h.root.flush()
       glassEl = h.findByType("glass")[0]!
-      expect(h.getAllText()).toContain("Commit")
+      expect(h.getAllText().join("")).toContain("Commit")
       expect(Array.isArray(glassEl.props.droplets)).toBe(true)
 
       failNext = true
       h.emit(glassEl.id, "click", { button: 0 })
       await flushAsync(20)
       h.root.flush()
-      expect(h.getAllText()).toContain("Failed")
+      expect(h.getAllText().join("")).toContain("Failed")
     } finally {
       h.unmount()
     }
@@ -1163,6 +1223,11 @@ describe("Solid Liquid Glass extended suite", () => {
         </GlassSlideToConfirm>
       ))
       const slider = h.findByRole("slider")[0]!
+      // Pressing far outside the thumb handle on the track does NOT start a drag.
+      h.emit(slider.id, "mouseDown", { button: 0, x: 200 })
+      h.emit(slider.id, "mouseMove", { x: 260 })
+      expect(h.findByRole("slider")[0]!.props["aria-valuenow"]).toBe(0)
+
       shouldReject = true
       h.emit(slider.id, "mouseDown", { button: 0, x: 10 })
       h.emit(slider.id, "mouseMove", { x: 260 })
@@ -1895,6 +1960,206 @@ describe("Solid Liquid Glass extended suite", () => {
       h.emit(groups[0]!.id, "click")
       expect(clicked).toBe(1)
     } finally {
+      h.unmount()
+    }
+  })
+
+  it("renders Solid GlassDateReel, GlassSwap, GlassReveal, and singleton GlassGatherHost", async () => {
+    const h = createSolidMockHarness()
+    try {
+      const changed: string[] = []
+      const [swapLabel, setSwapLabel] = createSignal("Initial")
+      h.render(() => (
+        <GlassProvider reducedMotion>
+          <div>
+            <GlassDateReel
+              mode="date"
+              value="2026-08-18"
+              onValueChange={(v) => changed.push(v)}
+            />
+            <GlassSwap>{swapLabel()}</GlassSwap>
+            <GlassReveal open word="Inspect" />
+          </div>
+        </GlassProvider>
+      ))
+      const reels = h.findByRole("spinbutton")
+      expect(reels).toHaveLength(3)
+      h.emit(reels[1]!.id, "keyDown", { key: "arrowUp" })
+      expect(changed.at(-1)).toBe("2026-08-19")
+      expect(h.getAllText()).toContain("Inspect")
+
+      setSwapLabel("Updated")
+      h.root.flush()
+      expect(h.getAllText()).toContain("Updated")
+    } finally {
+      h.unmount()
+    }
+
+    const h2 = createSolidMockHarness()
+    try {
+      h2.render(() => (
+        <GlassProvider>
+          <div>
+            <GlassToaster />
+            <GlassGatherHost />
+            <GlassGatherHost />
+          </div>
+        </GlassProvider>
+      ))
+      toast.info("Ping")
+      await new Promise((r) => setTimeout(r, 15))
+      const gatherGlasses = h2.findByType("glass").filter((el) => el.props.bendMode === "gather")
+      expect(gatherGlasses).toHaveLength(1)
+    } finally {
+      toast.clear()
+      cancelGlassGather()
+      h2.unmount()
+    }
+  })
+
+  it("highlights only hovered option in Solid GlassSelect, supports GlassSearch keys/fade, and closes GlassDialog with Cmd+.", async () => {
+    const h = createSolidMockHarness()
+    const queries: string[] = []
+    const picked: string[] = []
+    const dialogReasons: string[] = []
+    try {
+      h.render(() => (
+        <div>
+          <GlassSelect
+            defaultValue="matte"
+            options={[
+              { value: "matte", label: "Matte" },
+              { value: "gloss", label: "Gloss" },
+            ]}
+          />
+          <GlassSearch
+            defaultLayer="fibers"
+            layers={[
+              {
+                value: "fibers",
+                label: "Fibers",
+                items: [{ value: "cotton", label: "Cotton" }],
+              },
+            ]}
+            onQueryChange={(q) => queries.push(q)}
+            onAction={(item) => picked.push(item.value)}
+          />
+          <GlassDialog
+            defaultOpen
+            onOpenChange={(_open, d) => {
+              if (d.reason) dialogReasons.push(d.reason)
+            }}
+          >
+            <GlassDialogPortal>
+              <GlassDialogPopup>
+                <GlassDialogTitle>Solid Shortcut Test</GlassDialogTitle>
+              </GlassDialogPopup>
+            </GlassDialogPortal>
+          </GlassDialog>
+        </div>
+      ))
+
+      const dialogPopup = h.findByRole("dialog")[0]!
+      h.emit(dialogPopup.id, "keyDown", { key: ".", modifiers: { cmd: true } })
+      expect(dialogReasons).toEqual(["escape"])
+      expect(h.findByRole("dialog")).toHaveLength(0)
+
+      const trigger = h.findByType("glass")[0]!
+      if (trigger.events.has("mouseDown")) h.emit(trigger.id, "mouseDown", { button: 0 })
+      if (trigger.events.has("click")) h.emit(trigger.id, "click")
+      const opts = h.findAll((el) => el.events.has("mouseEnter") && el.events.has("click"))
+      expect(opts).toHaveLength(2)
+      h.emit(opts[1]!.id, "mouseEnter")
+      const bgs = h
+        .findAll((el) => el.events.has("mouseEnter") && el.events.has("click"))
+        .map((opt) => opt.style.backgroundColor)
+      expect(bgs[0]).toBe("transparent")
+      expect(bgs[1]).not.toBe("transparent")
+
+      const searchBox = h.findByType("input")[0]!
+      h.emit(searchBox.id, "focus")
+      h.emit(searchBox.id, "change", { value: "cot" })
+      expect(h.findByRole("listbox")).toHaveLength(1)
+      h.emit(searchBox.id, "keyDown", { key: "ArrowRight" })
+      expect(queries.at(-1)).toBe("Cotton")
+      h.emit(searchBox.id, "keyDown", { key: "enter" })
+      expect(picked).toEqual(["cotton"])
+      expect(queries.at(-1)).toBe("")
+      h.emit(searchBox.id, "blur")
+      expect(h.findByRole("listbox")).toHaveLength(0)
+
+      await new Promise((r) => setTimeout(r, 140))
+      h.emit(searchBox.id, "keyDown", { key: "Backspace" })
+      expect(h.findByRole("button").some((b) => b.props["aria-label"] === "Remove Fibers filter")).toBe(false)
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("supports Solid GlassDateReel wheel scroll, GlassToast bottom offset & swipe dismiss, and GlassAccordion coupled tile radii", async () => {
+    const h = createSolidMockHarness()
+    const reelValues: string[] = []
+    const dismissReasons: string[] = []
+    const t = createToaster({ duration: 5000, maxVisible: 3 })
+    try {
+      h.render(() => (
+        <div>
+          <GlassDateReel
+            mode="date"
+            value="2026-08-18"
+            onValueChange={(v) => reelValues.push(v)}
+          />
+          <GlassAccordion variant="tiles" defaultValue={[]}>
+            <GlassAccordionList>
+              <GlassAccordionItem value="a">
+                <GlassAccordionTrigger>One</GlassAccordionTrigger>
+                <GlassAccordionContent>Body 1</GlassAccordionContent>
+              </GlassAccordionItem>
+              <GlassAccordionItem value="b">
+                <GlassAccordionTrigger>Two</GlassAccordionTrigger>
+                <GlassAccordionContent>Body 2</GlassAccordionContent>
+              </GlassAccordionItem>
+            </GlassAccordionList>
+          </GlassAccordion>
+          <GlassAccordion variant="pills" defaultValue={[]}>
+            <GlassAccordionList>
+              <GlassAccordionItem value="p1">
+                <GlassAccordionTrigger>Pill</GlassAccordionTrigger>
+                <GlassAccordionContent>Body P</GlassAccordionContent>
+              </GlassAccordionItem>
+            </GlassAccordionList>
+          </GlassAccordion>
+          <GlassToaster toaster={t} side="bottom" />
+        </div>
+      ))
+
+      const daySpin = h.findByRole("spinbutton")[1]!
+      h.emit(daySpin.id, "scroll", { deltaY: -40 })
+      await new Promise((r) => setTimeout(r, 700))
+      expect(reelValues.length).toBeGreaterThanOrEqual(1)
+
+      const accGlass = h.findByType("glass").filter((el) => el.style.flexDirection === "column")
+      expect(accGlass[0]!.style.borderTopLeftRadius).toBe(18)
+      expect(accGlass[0]!.style.borderBottomLeftRadius).toBe(0)
+      expect(accGlass[1]!.style.borderTopLeftRadius).toBe(0)
+      expect(accGlass[1]!.style.borderBottomLeftRadius).toBe(18)
+      const pillsList = h.findAll((el) => el.style.alignItems === "flex-start")
+      expect(pillsList.length).toBeGreaterThanOrEqual(1)
+
+      t.info("Bottom notice", {
+        onDismiss: (details) => dismissReasons.push(details.reason),
+      })
+      await new Promise((r) => setTimeout(r, 10))
+      const toastGlass = h.findByRole("status")[0]!
+      const morph = toastGlass.props.morphFrom as { offsetY?: number }
+      expect(morph.offsetY).toBe(18)
+
+      h.emit(toastGlass.id, "mouseDown", { button: 0, x: 240 })
+      h.emit(toastGlass.id, "mouseMove", { button: 0, x: 150 })
+      h.emit(toastGlass.id, "mouseUp", { button: 0, x: 150 })
+      expect(dismissReasons).toEqual(["swipe"])
+    } finally {
+      t.clear()
       h.unmount()
     }
   })

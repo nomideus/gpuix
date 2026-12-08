@@ -94,8 +94,9 @@ export const GlassPopoverTrigger = forwardRef<PublicInstance, GlassPopoverTrigge
     }
 
     if (asChild) {
-      const triggerProps: Props = {
+      const triggerProps = {
         ...props,
+        cohesionGroup: popup.cohesionGroup,
         "aria-expanded": popup.open,
         onMouseDown: handleMouseDown,
         ...buttonProps({
@@ -104,7 +105,7 @@ export const GlassPopoverTrigger = forwardRef<PublicInstance, GlassPopoverTrigge
           onKeyUp,
           onClick: handleClick,
         }),
-      }
+      } as Props
       return renderSlot({ asChild: true, children, props: triggerProps, ref, defaultTabIndex: 0 })
     }
 
@@ -228,10 +229,11 @@ export interface GlassPopoverCloseProps extends Props {
 
 export const GlassPopoverClose = forwardRef<PublicInstance, GlassPopoverCloseProps>(
   function GlassPopoverClose(
-    { variant = "quiet", asChild = false, onClick, children, ...props },
+    { variant = "quiet", asChild = false, onClick, style, children, ...props },
     ref
   ): ReactElement {
     const popup = usePopover("GlassPopoverClose")
+    const { surface, appearance } = useGlassTheme()
     const handleClick = (event: EventPayload) => {
       onClick?.(event)
       popup.setOpen(false)
@@ -245,16 +247,39 @@ export const GlassPopoverClose = forwardRef<PublicInstance, GlassPopoverClosePro
         defaultTabIndex: 0,
       })
     }
+    const solidBg = "#0a84ff"
+    const quietBg =
+      appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+    const textColor = variant === "solid" ? "#ffffff" : surface.textColor
     return (
-      <GlassButton
+      <div
         ref={ref}
-        size="sm"
-        variant={variant === "solid" ? "prominent" : "clear"}
-        onClick={handleClick}
         {...props}
+        {...buttonProps({ tabIndex: props.tabIndex ?? 0, onClick: handleClick })}
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          alignSelf: "flex-start",
+          height: 30,
+          paddingLeft: 12,
+          paddingRight: 12,
+          borderRadius: GLASS_RADII.pill,
+          backgroundColor: variant === "solid" ? solidBg : quietBg,
+          cursor: "pointer",
+          userSelect: "none",
+          ...style,
+        }}
       >
-        {children}
-      </GlassButton>
+        {typeof children === "string" || typeof children === "number" ? (
+          <text style={{ color: textColor, fontSize: 12, fontWeight: "600" }}>
+            {String(children)}
+          </text>
+        ) : (
+          children
+        )}
+      </div>
     )
   }
 )

@@ -327,7 +327,7 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
     const opening = popup.opening
     const over = overProp ?? popup.over
     const side: FloatingSide =
-      sideProp ?? (over === "edge" ? "bottom" : "bottom")
+      sideProp ?? (popup.from === "bottom" ? "top" : "bottom")
     const align: FloatingAlign = alignProp ?? (over === "center" ? "center" : "start")
     const defaultOffset =
       opening === "morph"
@@ -357,7 +357,7 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
               height: ah,
               radius,
               offsetY: 0,
-              anchor: "center" as const,
+              anchor: side === "top" ? ("bottom" as const) : ("top" as const),
             }
           }
           if (side === "top") {
@@ -499,7 +499,23 @@ export const GlassPopupSurface = forwardRef<PublicInstance, GlassPopupSurfacePro
                 ...surfaceStyle,
               }}
             >
-              {children}
+              <motion.div
+                initial={reducedMotion ? false : { opacity: 0, top: side === "top" ? -4 : 4 }}
+                animate={{ opacity: 1, top: 0 }}
+                transition={{
+                  duration: reducedMotion ? 0 : glassDurationMs(160, 100, popup.tempo) / 1000,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                style={{
+                  position: "relative",
+                  display: "flex",
+                  flexDirection: "column",
+                  width: "100%",
+                  gap: surfaceStyle?.gap ?? 0,
+                }}
+              >
+                {children}
+              </motion.div>
             </GlassLayer>
           </div>
         </anchored>

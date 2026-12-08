@@ -136,7 +136,7 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
     shadowSoftness: 30,
     shadowOffset: 18,
     interactive: true,
-    pressScale: 0.065,
+    pressScale: 0.08,
     pressGlow: 0.24,
     cursorLight: true,
     pull: 8,
@@ -144,15 +144,15 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
   card: {
     material: "clear",
     bendMode: "radial",
-    refract: 38,
-    radial: 0.045,
+    refract: 32,
+    radial: 0.038,
     bevel: 24,
-    blur: 6,
+    blur: 4,
     blurMix: 1,
     frost: 0.03,
     tintAlpha: 0.12,
-    dispersion: 0.18,
-    saturation: 1.26,
+    dispersion: 0.06,
+    saturation: 1.32,
     rim: 0.9,
     innerShading: 0,
     mirror: 0,
@@ -163,16 +163,17 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
   lens: {
     material: "clear",
     bendMode: "bezel",
-    bezelDepth: 12,
+    bezelDepth: 9,
     bezelBend: 10,
-    bezelZoom: 1.06,
-    bezelShine: 0.35,
-    dispersion: 0.1,
+    bezelZoom: 1.04,
+    bezelShine: 0.36,
+    dispersion: 0.06,
     blur: 0,
-    tintAlpha: 0.05,
-    shadowOpacity: 0.12,
-    shadowSoftness: 24,
-    shadowOffset: 12,
+    tintAlpha: 0.03,
+    pressScale: 0.14,
+    shadowOpacity: 0.08,
+    shadowSoftness: 20,
+    shadowOffset: 10,
   },
   dialog: {
     material: "clear",
@@ -196,39 +197,43 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
   knob: {
     material: "clear",
     bendMode: "bezel",
-    bezelDepth: 8,
-    bezelBend: 12,
-    bezelZoom: 1.14,
+    bezelDepth: 9,
+    bezelBend: 14,
+    bezelZoom: 1.16,
     bezelShine: 0.55,
-    dispersion: 0.16,
+    dispersion: 0.18,
     frost: 0.02,
-    tintAlpha: 0.1,
+    tintAlpha: 0.06,
+    restFrost: 0.92,
     rim: 0.72,
     mirror: 0,
     shadowOpacity: 0.14,
     shadowSoftness: 20,
     shadowOffset: 10,
     interactive: true,
-    pressScale: 0.14,
+    pressScale: 0.48,
+    travelScale: { x: 0.48, y: 0.48 },
     pressGlow: 0.22,
   },
   thumb: {
     material: "clear",
     bendMode: "bezel",
-    bezelDepth: 9,
-    bezelBend: 13,
-    bezelZoom: 1.16,
+    bezelDepth: 10,
+    bezelBend: 15,
+    bezelZoom: 1.18,
     bezelShine: 0.6,
-    dispersion: 0.18,
+    dispersion: 0.2,
     frost: 0.02,
-    tintAlpha: 0.08,
+    tintAlpha: 0.06,
+    restFrost: 0.92,
     rim: 0.72,
     mirror: 0,
     shadowOpacity: 0.15,
     shadowSoftness: 22,
     shadowOffset: 10,
     interactive: true,
-    pressScale: 0.15,
+    pressScale: 0.58,
+    travelScale: { x: 0.58, y: 0.58 },
     pressGlow: 0.25,
   },
   badge: {
@@ -289,6 +294,9 @@ export const GLASS_OPTICS_PRESETS: Record<GlassPresetName, Partial<GlassProps>> 
     shadowOpacity: 0.14,
     shadowSoftness: 28,
     shadowOffset: 16,
+    interactive: true,
+    pressScale: 0.055,
+    pull: 5,
     cursorLight: true,
   },
   popup: {
@@ -556,31 +564,135 @@ export function isGlassActivateKey(key: string | undefined): boolean {
   return key === "enter" || key === "Enter" || key === "space" || key === " "
 }
 
-/** Shared switch gesture: a drag commits on release and consumes its trailing click. */
+export interface TabDragItemRect {
+  value: string
+  disabled?: boolean
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export interface TabDragLensResult {
+  left: number
+  top: number
+  width: number
+  height: number
+  targetValue: string
+}
+
+export const GLASS_TABS_TIMING = {
+  holdMs: 100,
+  dragThresholdPx: 4,
+  slideSettleMs: 360,
+  fadeMs: 140,
+} as const
+
+/** Computes dragged tab lens geometry (clamped to first..last center, optional overscroll rubber-band) and nearest enabled tab. */
+export function computeTabDragLens(
+  localX: number,
+  tabs: ReadonlyArray<TabDragItemRect>,
+  fallbackValue?: string,
+  overscroll = 0
+): TabDragLensResult | null {
+  const enabled = tabs.filter((t) => !t.disabled && t.width > 0 && t.height > 0)
+  if (enabled.length === 0) return null
+  const first = enabled[0]!
+  const last = enabled[enabled.length - 1]!
+  const minCx = first.left + first.width * 0.5
+  const maxCx = last.left + last.width * 0.5
+
+  let cx = localX
+  if (overscroll > 0) {
+    if (cx < minCx) cx = minCx - rubberBandReel(minCx - cx, overscroll, 0.55)
+    else if (cx > maxCx) cx = maxCx + rubberBandReel(cx - maxCx, overscroll, 0.55)
+  } else {
+    cx = Math.max(minCx, Math.min(maxCx, cx))
+  }
+
+  let nearest = enabled.find((t) => t.value === fallbackValue) ?? first
+  let bestDist = Infinity
+  for (const tab of enabled) {
+    const tabCx = tab.left + tab.width * 0.5
+    const dist = Math.abs(tabCx - cx)
+    if (dist < bestDist) {
+      bestDist = dist
+      nearest = tab
+    }
+  }
+
+  return {
+    left: cx - nearest.width * 0.5,
+    top: nearest.top,
+    width: nearest.width,
+    height: nearest.height,
+    targetValue: nearest.value,
+  }
+}
+
+/** Shared switch gesture: a drag commits on release (with flick velocity & edge rubber-band) and consumes its trailing click. */
 export class GlassSwitchDrag {
   private origin: { x: number; left: number } | undefined
   private position: number | undefined
+  private overshoot = 0
   private suppressClick = false
+  private trail: Array<{ x: number; t: number }> = []
 
-  start(x: number, left: number): void {
+  start(x: number, left: number, now = Date.now()): void {
     this.origin = { x, left }
     this.position = undefined
+    this.overshoot = 0
     this.suppressClick = false
+    this.trail = [{ x, t: now }]
   }
 
-  move(x: number, min: number, max: number): number | undefined {
+  move(x: number, min: number, max: number, now = Date.now()): number | undefined {
     if (!this.origin) return undefined
     const delta = x - this.origin.x
     if (this.position === undefined && Math.abs(delta) < 3) return undefined
-    this.position = Math.max(min, Math.min(max, this.origin.left + delta))
+    const raw = this.origin.left + delta
+    this.position = Math.max(min, Math.min(max, raw))
+    const over = raw < min ? raw - min : raw > max ? raw - max : 0
+    this.overshoot =
+      over === 0
+        ? 0
+        : Math.sign(over) * 4 * (1 - 1 / (1 + (0.55 * Math.abs(over)) / 16))
+    this.trail.push({ x, t: now })
+    const cutoff = now - 80
+    while (this.trail.length > 2 && this.trail[0]!.t < cutoff) {
+      this.trail.shift()
+    }
     return this.position
   }
 
-  end(): number | undefined {
-    const position = this.position
-    this.suppressClick ||= position !== undefined
+  getOvershoot(): number {
+    return this.overshoot
+  }
+
+  private flickVelocity(now = Date.now()): number {
+    if (this.trail.length < 2) return 0
+    const last = this.trail[this.trail.length - 1]!
+    if (now - last.t > 80) return 0
+    const recent = this.trail.filter((p) => now - p.t <= 80)
+    const first = recent[0] ?? this.trail[this.trail.length - 2]!
+    const dt = last.t - first.t
+    if (dt < 8) return 0
+    return (last.x - first.x) / dt
+  }
+
+  end(range?: { min: number; max: number }, now = Date.now()): number | undefined {
+    let position = this.position
+    if (position !== undefined && range) {
+      const vx = this.flickVelocity(now)
+      if (Math.abs(vx) >= 0.11) {
+        position = vx > 0 ? range.max : range.min
+      }
+    }
+    this.suppressClick ||= this.position !== undefined
     this.origin = undefined
     this.position = undefined
+    this.overshoot = 0
+    this.trail = []
     return position
   }
 
@@ -589,6 +701,8 @@ export class GlassSwitchDrag {
     this.suppressClick ||= this.origin !== undefined
     this.origin = undefined
     this.position = undefined
+    this.overshoot = 0
+    this.trail = []
   }
 
   takeClick(): boolean {
@@ -902,32 +1016,69 @@ export class GlassSlideDrag {
   private originX: number | undefined
   private startProgress = 0
   private progress = 0
+  private overshoot = 0
+  private trail: Array<{ x: number; t: number }> = []
 
-  start(x: number, currentProgress = 0): void {
+  start(x: number, currentProgress = 0, now = Date.now()): void {
     this.originX = x
     this.startProgress = Math.max(0, Math.min(1, currentProgress))
     this.progress = this.startProgress
+    this.overshoot = 0
+    this.trail = [{ x, t: now }]
   }
 
-  move(x: number, travelWidth: number): number | undefined {
+  move(x: number, travelWidth: number, now = Date.now()): number | undefined {
     if (this.originX === undefined || travelWidth <= 1) return undefined
-    const delta = (x - this.originX) / travelWidth
-    this.progress = Math.max(0, Math.min(1, this.startProgress + delta))
+    const deltaPx = x - this.originX
+    const raw = this.startProgress + deltaPx / travelWidth
+    this.progress = Math.max(0, Math.min(1, raw))
+    const overPx = raw < 0 ? raw * travelWidth : raw > 1 ? (raw - 1) * travelWidth : 0
+    this.overshoot =
+      overPx === 0
+        ? 0
+        : Math.sign(overPx) * 6 * (1 - 1 / (1 + (0.55 * Math.abs(overPx)) / 24))
+    this.trail.push({ x, t: now })
+    const cutoff = now - 80
+    while (this.trail.length > 2 && this.trail[0]!.t < cutoff) {
+      this.trail.shift()
+    }
     return this.progress
   }
 
-  end(threshold = 0.9): { progress: number; confirmed: boolean } {
+  getOvershoot(): number {
+    return this.overshoot
+  }
+
+  end(threshold = 0.9, now = Date.now()): { progress: number; confirmed: boolean } {
     const progress = this.progress
+    let flickSpeed = 0
+    if (this.trail.length >= 2) {
+      const last = this.trail[this.trail.length - 1]!
+      if (now - last.t <= 80) {
+        const recent = this.trail.filter((p) => now - p.t <= 80)
+        const first = recent[0] ?? this.trail[this.trail.length - 2]!
+        const dt = last.t - first.t
+        if (dt >= 8) {
+          flickSpeed = (last.x - first.x) / dt
+        }
+      }
+    }
     this.originX = undefined
+    this.overshoot = 0
+    this.trail = []
+    const clampedThreshold = Math.max(0.05, Math.min(1, threshold))
+    const flickConfirmed = progress >= 0.5 && flickSpeed >= 0.6
     return {
       progress,
-      confirmed: progress >= Math.max(0.05, Math.min(1, threshold)),
+      confirmed: progress >= clampedThreshold || flickConfirmed,
     }
   }
 
   cancel(): void {
     this.originX = undefined
     this.progress = 0
+    this.overshoot = 0
+    this.trail = []
   }
 
   isActive(): boolean {
@@ -1467,8 +1618,10 @@ export const toast: Toaster = createToaster()
 // ── Page Sweep Transition ────────────────────────────────────────────
 
 export type GlassSweepFrom = "top" | "bottom" | "left" | "right" | "center"
+export type GlassSweepStyle = "orb" | "wave"
 
 export const SWEEP = {
+  style: "orb" as GlassSweepStyle,
   from: "top" as GlassSweepFrom,
   colors: null as string[] | null,
   gather: 360,
@@ -1491,6 +1644,7 @@ export interface GlassSweepControlBounds {
 export interface GlassSweepOptions {
   work?: Promise<unknown>
   change?: () => unknown
+  style?: GlassSweepStyle
   from?: GlassSweepFrom
   colors?: string[] | null
   at?: { x: number; y: number }
@@ -1504,6 +1658,7 @@ export interface GlassSweepOptions {
 
 export interface GlassSweepState {
   phase: "idle" | "gather" | "sweep"
+  style: GlassSweepStyle
   progress: number
   pullProgress: number
   from: GlassSweepFrom
@@ -1522,6 +1677,7 @@ let sweepChangeTimer: ReturnType<typeof setTimeout> | undefined
 let pendingSweepCommit: (() => void) | null = null
 let currentSweep: GlassSweepState = {
   phase: "idle",
+  style: SWEEP.style,
   progress: 0,
   pullProgress: 0,
   from: SWEEP.from,
@@ -1731,6 +1887,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
   }
 
   const config = { ...SWEEP, ...options.tune }
+  const style = options.style ?? config.style
   const from = options.from ?? config.from
   const colors =
     options.colors && options.colors.length >= 2
@@ -1744,6 +1901,7 @@ export function sweepPage(options: GlassSweepOptions): boolean {
   pendingSweepCommit = commitPending
   currentSweep = {
     phase: "gather",
+    style,
     progress: 0,
     pullProgress: currentSweep.pullProgress,
     from,
@@ -1826,4 +1984,982 @@ export function sweepPage(options: GlassSweepOptions): boolean {
   )
 
   return true
+}
+
+// ── Page Gather & Arrival Ripple ─────────────────────────────────────
+
+export const GATHER = {
+  holdMs: 110,
+  durationMs: 920,
+  speed: 1450,
+  decay: 2.4,
+  band: 48,
+  crest: 14,
+  trough: 5,
+  split: 2,
+} as const
+
+export interface GlassGatherOptions {
+  at?: { x: number; y: number }
+  holdMs?: number
+  durationMs?: number
+  speed?: number
+  decay?: number
+  band?: number
+  crest?: number
+  trough?: number
+  split?: number
+  strength?: number
+  tempo?: GlassTempo
+  reducedMotion?: boolean
+}
+
+export interface GlassLeanOptions {
+  at?: { x: number; y: number }
+  strength?: number
+  reducedMotion?: boolean
+}
+
+export interface GlassGatherState {
+  phase: "idle" | "ripple" | "lean" | "releasing"
+  at?: { x: number; y: number }
+  holdMs: number
+  durationMs: number
+  speed: number
+  decay: number
+  band: number
+  crest: number
+  trough: number
+  split: number
+  strength: number
+  seq: number
+}
+
+let gatherHosts = 0
+let gatherSeq = 0
+let gatherTimer: ReturnType<typeof setTimeout> | undefined
+let currentGather: GlassGatherState = {
+  phase: "idle",
+  holdMs: GATHER.holdMs,
+  durationMs: GATHER.durationMs,
+  speed: GATHER.speed,
+  decay: GATHER.decay,
+  band: GATHER.band,
+  crest: GATHER.crest,
+  trough: GATHER.trough,
+  split: GATHER.split,
+  strength: 0,
+  seq: 0,
+}
+const gatherListeners = new Set<(state: GlassGatherState) => void>()
+
+function emitGather(): void {
+  const snapshot: GlassGatherState = {
+    ...currentGather,
+    at: currentGather.at ? { ...currentGather.at } : undefined,
+  }
+  for (const listener of [...gatherListeners]) listener(snapshot)
+}
+
+export function registerGlassGatherHost(): () => void {
+  gatherHosts++
+  return () => {
+    gatherHosts = Math.max(0, gatherHosts - 1)
+    if (gatherHosts === 0 && currentGather.phase !== "idle") {
+      cancelGlassGather()
+    }
+  }
+}
+
+export function hasGlassGatherHost(): boolean {
+  return gatherHosts > 0
+}
+
+export function getGlassGatherState(): GlassGatherState {
+  return {
+    ...currentGather,
+    at: currentGather.at ? { ...currentGather.at } : undefined,
+  }
+}
+
+export function subscribeGlassGather(
+  listener: (state: GlassGatherState) => void
+): () => void {
+  gatherListeners.add(listener)
+  return () => gatherListeners.delete(listener)
+}
+
+export function cancelGlassGather(): void {
+  if (gatherTimer !== undefined) {
+    clearTimeout(gatherTimer)
+    gatherTimer = undefined
+  }
+  if (currentGather.phase !== "idle" || currentGather.strength !== 0) {
+    currentGather = {
+      ...currentGather,
+      phase: "idle",
+      strength: 0,
+    }
+    emitGather()
+  }
+}
+
+export function gatherPage(options: GlassGatherOptions = {}): boolean {
+  if (options.reducedMotion || !hasGlassGatherHost()) return false
+  if (gatherTimer !== undefined) {
+    clearTimeout(gatherTimer)
+    gatherTimer = undefined
+  }
+  const durationMs = Math.max(180, options.durationMs ?? GATHER.durationMs)
+  const holdMs = Math.max(0, Math.min(durationMs * 0.5, options.holdMs ?? GATHER.holdMs))
+  const tempo = resolveGlassTempo(options.tempo)
+  const timerMs = tempo === "quick" ? Math.round(durationMs / 1.4) + 48 : durationMs + 48
+  const seq = ++gatherSeq
+  currentGather = {
+    phase: "ripple",
+    at: options.at ? { ...options.at } : undefined,
+    holdMs,
+    durationMs,
+    speed: Math.max(200, options.speed ?? GATHER.speed),
+    decay: Math.max(0.2, options.decay ?? GATHER.decay),
+    band: Math.max(8, options.band ?? GATHER.band),
+    crest: options.crest ?? GATHER.crest,
+    trough: options.trough ?? GATHER.trough,
+    split: Math.max(0, options.split ?? GATHER.split),
+    strength: Math.max(0.1, Math.min(1.5, options.strength ?? 1)),
+    seq,
+  }
+  emitGather()
+  gatherTimer = setTimeout(() => {
+    gatherTimer = undefined
+    if (currentGather.seq === seq && currentGather.phase === "ripple") {
+      currentGather = { ...currentGather, phase: "idle", strength: 0 }
+      emitGather()
+    }
+  }, timerMs)
+  return true
+}
+
+export function leanPage(options: GlassLeanOptions = {}): boolean {
+  if (options.reducedMotion || !hasGlassGatherHost()) return false
+  if (gatherTimer !== undefined) {
+    clearTimeout(gatherTimer)
+    gatherTimer = undefined
+  }
+  const strength = Math.max(0, Math.min(1.5, options.strength ?? 0.85))
+  if (strength <= 0.002) {
+    releaseGlassGather()
+    return false
+  }
+  const seq = currentGather.phase === "lean" ? currentGather.seq : ++gatherSeq
+  currentGather = {
+    ...currentGather,
+    phase: "lean",
+    at: options.at ? { ...options.at } : currentGather.at,
+    strength,
+    seq,
+  }
+  emitGather()
+  return true
+}
+
+export function releaseGlassGather(): void {
+  if (currentGather.phase !== "lean") return
+  if (gatherTimer !== undefined) {
+    clearTimeout(gatherTimer)
+    gatherTimer = undefined
+  }
+  const seq = currentGather.seq
+  currentGather = {
+    ...currentGather,
+    phase: "releasing",
+    strength: 0,
+  }
+  emitGather()
+  gatherTimer = setTimeout(() => {
+    gatherTimer = undefined
+    if (currentGather.seq === seq && currentGather.phase === "releasing") {
+      currentGather = { ...currentGather, phase: "idle", strength: 0 }
+      emitGather()
+    }
+  }, 220)
+}
+
+// ── 3D Cylindrical Date/Time Reel Model & Physics ─────────────────────
+
+export const DATE_REEL = {
+  row: 36,
+  angle: 0.35,
+  radius: 2.55,
+  depth: 2.4,
+  fade: 1.5,
+  drag: 38,
+  wheel: 50,
+  friction: 3,
+  spring: { omega: 17.5, zeta: 1.04 },
+  set: { omega: 10, zeta: 1.04 },
+  wheelSpring: { omega: 48, zeta: 1 },
+  stretch: { limit: 1.25, resistance: 0.55 },
+  stagger: 0.045,
+  intro: 6,
+  sideRows: 4,
+  nodes: 9,
+} as const
+
+export type GlassDateReelMode = "datetime" | "date" | "time"
+export type DateReelColumnType =
+  | "year"
+  | "month"
+  | "day"
+  | "hour"
+  | "minute"
+  | "second"
+  | "dayPeriod"
+
+export interface DateReelParts {
+  year: number
+  month: number
+  day: number
+  hour24: number
+  minute: number
+  second: number
+}
+
+export interface DateReelColumnSpec {
+  type: DateReelColumnType
+  min: number
+  count: number
+  step: number
+  cyclic: boolean
+  value: number
+  label: (v: number) => string
+}
+
+export interface DateReelProjectedRow {
+  slot: number
+  entryIndex: number
+  text: string
+  offsetY: number
+  scaleX: number
+  scaleY: number
+  opacity: number
+  lensOpacity: number
+  visible: boolean
+}
+
+export interface DateReelSpringSpec {
+  omega: number
+  zeta: number
+}
+
+export interface DateReelColumnSnapshot {
+  type: DateReelColumnType
+  spec: DateReelColumnSpec
+  pos: number
+  target: number
+  dragging: boolean
+  rows: DateReelProjectedRow[]
+}
+
+export function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+function pad2Reel(n: number): string {
+  return String(Math.max(0, Math.floor(n))).padStart(2, "0")
+}
+
+function modInt(n: number, m: number): number {
+  return ((n % m) + m) % m
+}
+
+export function rubberBandReel(
+  overshoot: number,
+  limit: number = DATE_REEL.stretch.limit,
+  resistance: number = DATE_REEL.stretch.resistance
+): number {
+  if (overshoot <= 0 || limit <= 0) return 0
+  return (overshoot * limit) / (overshoot * resistance + limit)
+}
+
+function stepReelSpring(
+  state: { x: number; v: number },
+  target: number,
+  spec: DateReelSpringSpec,
+  dt: number
+): boolean {
+  const stepDt = Math.min(0.05, Math.max(0, dt))
+  if (stepDt <= 0) return Math.abs(state.x - target) > 0.001 || Math.abs(state.v) > 0.005
+  // Sub-step so high-omega springs stay numerically stable across frame jitter.
+  const substeps = Math.max(1, Math.ceil(stepDt / 0.004))
+  const subDt = stepDt / substeps
+  const omega = spec.omega
+  const zeta = spec.zeta
+  for (let i = 0; i < substeps; i++) {
+    const disp = state.x - target
+    const accel = -omega * omega * disp - 2 * zeta * omega * state.v
+    state.v += accel * subDt
+    state.x += state.v * subDt
+  }
+  if (Math.abs(state.x - target) < 0.0015 && Math.abs(state.v) < 0.01) {
+    state.x = target
+    state.v = 0
+    return false
+  }
+  return true
+}
+
+export function parseDateReelValue(
+  value: string | undefined,
+  mode: GlassDateReelMode = "datetime",
+  minuteStep = 1
+): DateReelParts {
+  const now = new Date()
+  const step = Math.max(1, Math.floor(minuteStep))
+  const fallback: DateReelParts = {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+    hour24: now.getHours(),
+    minute: (Math.round(now.getMinutes() / step) * step) % 60,
+    second: 0,
+  }
+  if (!value || !value.trim()) return fallback
+  const trimmed = value.trim()
+  if (mode === "time") {
+    const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(trimmed)
+    if (!m) return fallback
+    return {
+      ...fallback,
+      hour24: Math.max(0, Math.min(23, Number(m[1]))),
+      minute: Math.max(0, Math.min(59, Number(m[2]))),
+      second: m[3] ? Math.max(0, Math.min(59, Number(m[3]))) : 0,
+    }
+  }
+  const m =
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(trimmed)
+  if (!m) return fallback
+  const year = Math.max(1900, Math.min(2100, Number(m[1])))
+  const month = Math.max(1, Math.min(12, Number(m[2])))
+  const maxDay = daysInMonth(year, month)
+  const day = Math.max(1, Math.min(maxDay, Number(m[3])))
+  const hour24 = m[4] !== undefined ? Math.max(0, Math.min(23, Number(m[4]))) : fallback.hour24
+  const minute = m[5] !== undefined ? Math.max(0, Math.min(59, Number(m[5]))) : fallback.minute
+  const second = m[6] !== undefined ? Math.max(0, Math.min(59, Number(m[6]))) : 0
+  return { year, month, day, hour24, minute, second }
+}
+
+export function composeDateReelValue(
+  parts: DateReelParts,
+  mode: GlassDateReelMode = "datetime"
+): string {
+  const maxDay = daysInMonth(parts.year, parts.month)
+  const clampedDay = Math.max(1, Math.min(maxDay, parts.day))
+  const time = `${pad2Reel(modInt(parts.hour24, 24))}:${pad2Reel(modInt(parts.minute, 60))}`
+  if (mode === "time") return time
+  const date = `${String(parts.year).padStart(4, "0")}-${pad2Reel(parts.month)}-${pad2Reel(clampedDay)}`
+  return mode === "date" ? date : `${date}T${time}`
+}
+
+export function resolveHourCycle(locale: string | undefined, hourCycle?: 12 | 24): 12 | 24 {
+  if (hourCycle === 12 || hourCycle === 24) return hourCycle
+  try {
+    const resolved = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions()
+    if (resolved.hourCycle === "h11" || resolved.hourCycle === "h12" || resolved.hour12) {
+      return 12
+    }
+  } catch {
+    // Default to 24h on environments without full ICU data.
+  }
+  return 24
+}
+
+export function buildDateReelSpecs(
+  parts: DateReelParts,
+  mode: GlassDateReelMode = "datetime",
+  locale?: string,
+  minuteStep = 1,
+  years?: [number, number],
+  hourCycle?: 12 | 24
+): DateReelColumnSpec[] {
+  const thisYear = new Date().getFullYear()
+  const minYear = years?.[0] ?? thisYear - 25
+  const maxYear = years?.[1] ?? thisYear + 15
+  const step = Math.max(1, Math.floor(minuteStep))
+  const hc = resolveHourCycle(locale, hourCycle)
+
+  let monthNames: string[]
+  try {
+    const fmt = new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" })
+    monthNames = Array.from({ length: 12 }, (_, m) => fmt.format(Date.UTC(2001, m, 1)))
+  } catch {
+    monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  }
+
+  let periodNames: [string, string]
+  try {
+    const fmt = new Intl.DateTimeFormat(locale, { hour: "numeric", hour12: true, timeZone: "UTC" })
+    const name = (h: number) =>
+      fmt.formatToParts(Date.UTC(2001, 0, 1, h)).find((p) => p.type === "dayPeriod")?.value ??
+      (h < 12 ? "AM" : "PM")
+    periodNames = [name(9), name(21)]
+  } catch {
+    periodNames = ["AM", "PM"]
+  }
+
+  const maxDay = daysInMonth(parts.year, parts.month)
+  const specs: DateReelColumnSpec[] = []
+
+  if (mode !== "time") {
+    specs.push({
+      type: "month",
+      min: 1,
+      count: 12,
+      step: 1,
+      cyclic: true,
+      value: Math.max(1, Math.min(12, parts.month)),
+      label: (v) => monthNames[modInt(v - 1, 12)] ?? "",
+    })
+    specs.push({
+      type: "day",
+      min: 1,
+      count: maxDay,
+      step: 1,
+      cyclic: true,
+      value: Math.max(1, Math.min(maxDay, parts.day)),
+      label: (v) => String(v),
+    })
+    specs.push({
+      type: "year",
+      min: minYear,
+      count: Math.max(1, maxYear - minYear + 1),
+      step: 1,
+      cyclic: false,
+      value: Math.max(minYear, Math.min(maxYear, parts.year)),
+      label: String,
+    })
+  }
+
+  if (mode !== "date") {
+    if (hc === 12) {
+      const h12 = parts.hour24 % 12 === 0 ? 12 : parts.hour24 % 12
+      specs.push({
+        type: "hour",
+        min: 1,
+        count: 12,
+        step: 1,
+        cyclic: true,
+        value: h12,
+        label: String,
+      })
+    } else {
+      specs.push({
+        type: "hour",
+        min: 0,
+        count: 24,
+        step: 1,
+        cyclic: true,
+        value: modInt(parts.hour24, 24),
+        label: pad2Reel,
+      })
+    }
+    const minCount = Math.max(1, Math.floor(59 / step) + 1)
+    const snappedMinute =
+      Math.round(Math.max(0, Math.min(59, parts.minute)) / step) * step
+    specs.push({
+      type: "minute",
+      min: 0,
+      count: minCount,
+      step,
+      cyclic: true,
+      value: Math.min((minCount - 1) * step, snappedMinute),
+      label: pad2Reel,
+    })
+    if (hc === 12) {
+      specs.push({
+        type: "dayPeriod",
+        min: 0,
+        count: 2,
+        step: 1,
+        cyclic: false,
+        value: parts.hour24 >= 12 ? 1 : 0,
+        label: (v) => periodNames[v] ?? "",
+      })
+    }
+  }
+
+  return specs
+}
+
+export function dateReelValueAt(spec: DateReelColumnSpec, entryIdx: number): number {
+  const i = spec.cyclic
+    ? modInt(entryIdx, spec.count)
+    : Math.max(0, Math.min(spec.count - 1, entryIdx))
+  return spec.min + i * spec.step
+}
+
+export function dateReelIndexOf(spec: DateReelColumnSpec, value: number): number {
+  return Math.round((value - spec.min) / spec.step)
+}
+
+export function projectDateReelRows(
+  pos: number,
+  spec: DateReelColumnSpec
+): DateReelProjectedRow[] {
+  const { row, angle, radius, depth, fade, sideRows, nodes } = DATE_REEL
+  const R = radius * row
+  const D = depth * R
+  const base = Math.round(pos)
+  const out: DateReelProjectedRow[] = []
+  for (let k = -sideRows; k <= sideRows; k++) {
+    const i = base + k
+    const slot = modInt(i, nodes)
+    const off = i - pos
+    const theta = off * angle
+    const inside = spec.cyclic || (i >= 0 && i < spec.count)
+    const text = inside ? spec.label(dateReelValueAt(spec, i)) : ""
+    const visible = inside && Math.abs(theta) < Math.PI / 2 - 1e-3
+    const cos = visible ? Math.max(0, Math.cos(theta)) : 0
+    const p = visible ? D / (D + R * (1 - cos)) : 0
+    out.push({
+      slot,
+      entryIndex: i,
+      text,
+      offsetY: visible ? R * Math.sin(theta) : 0,
+      scaleX: visible ? p : 0,
+      scaleY: visible ? p * cos : 0,
+      opacity: visible ? Math.pow(cos, fade) : 0,
+      lensOpacity: visible ? 1 : 0,
+      visible,
+    })
+  }
+  return out.sort((a, b) => a.offsetY - b.offsetY)
+}
+
+interface InternalReelState {
+  spec: DateReelColumnSpec
+  pos: number
+  target: number
+  value: number
+  motion: "rest" | "drag" | "glide" | "spring" | "wheel"
+  spring: { x: number; v: number }
+  pace: DateReelSpringSpec
+  rate: number
+  wait: number
+  commit: boolean
+  wheelTarget: number
+  wheelIdle: number
+  drag: {
+    y0: number
+    pos0: number
+    samples: Array<{ t: number; y: number }>
+    moved: number
+  } | null
+}
+
+export interface DateReelControllerOptions {
+  mode?: GlassDateReelMode
+  value?: string
+  locale?: string
+  minuteStep?: number
+  years?: [number, number]
+  hourCycle?: 12 | 24
+  reducedMotion?: boolean
+  onCommit?: (nextIso: string, parts: DateReelParts) => void
+  onFrame?: (snapshots: DateReelColumnSnapshot[]) => void
+}
+
+export interface DateReelController {
+  getSnapshots: () => DateReelColumnSnapshot[]
+  getParts: () => DateReelParts
+  sync: (opts: {
+    mode?: GlassDateReelMode
+    value?: string
+    locale?: string
+    minuteStep?: number
+    years?: [number, number]
+    hourCycle?: 12 | 24
+    reducedMotion?: boolean
+    fromKey?: boolean
+  }) => void
+  startDrag: (type: DateReelColumnType, clientY: number, now?: number) => void
+  moveDrag: (type: DateReelColumnType, clientY: number, now?: number) => void
+  endDrag: (
+    type: DateReelColumnType,
+    clientY: number,
+    columnCenterY?: number,
+    now?: number
+  ) => void
+  wheel: (type: DateReelColumnType, deltaY: number) => void
+  stepBy: (type: DateReelColumnType, delta: number) => void
+  setEdge: (type: DateReelColumnType, edge: "first" | "last") => void
+  stepFrame: (dt: number) => boolean
+  dispose: () => void
+}
+
+export function createDateReelController(
+  initial: DateReelControllerOptions = {}
+): DateReelController {
+  let mode: GlassDateReelMode = initial.mode ?? "datetime"
+  let locale = initial.locale
+  let minuteStep = initial.minuteStep ?? 1
+  let years = initial.years
+  let hourCycle = resolveHourCycle(locale, initial.hourCycle)
+  let reducedMotion = Boolean(initial.reducedMotion)
+  let parts = parseDateReelValue(initial.value, mode, minuteStep)
+  const reels = new Map<DateReelColumnType, InternalReelState>()
+  let rafHandle: ReturnType<typeof setTimeout> | undefined
+  let lastTick = 0
+
+  const rebuildSpecs = (animateChanges: boolean, pace: DateReelSpringSpec) => {
+    const specs = buildDateReelSpecs(parts, mode, locale, minuteStep, years, hourCycle)
+    const keep = new Set<DateReelColumnType>()
+    let order = 0
+    for (const spec of specs) {
+      keep.add(spec.type)
+      const want = spec.cyclic
+        ? dateReelIndexOf(spec, spec.value)
+        : Math.max(0, Math.min(spec.count - 1, dateReelIndexOf(spec, spec.value)))
+      const existing = reels.get(spec.type)
+      if (!existing) {
+        reels.set(spec.type, {
+          spec,
+          pos: want,
+          target: want,
+          value: spec.value,
+          motion: "rest",
+          spring: { x: want, v: 0 },
+          pace,
+          rate: DATE_REEL.friction,
+          wait: 0,
+          commit: false,
+          wheelTarget: want,
+          wheelIdle: 0,
+          drag: null,
+        })
+        continue
+      }
+      existing.spec = spec
+      const current = spec.cyclic ? modInt(existing.target, spec.count) : existing.target
+      existing.value = spec.value
+      if (want === current || existing.motion === "drag") continue
+      let to = want
+      if (spec.cyclic) {
+        const n = spec.count
+        let d = modInt(want - current, n)
+        if (d > n / 2) d -= n
+        to = existing.target + d
+      }
+      if (!animateChanges || reducedMotion) {
+        existing.pos = to
+        existing.target = to
+        existing.spring = { x: to, v: 0 }
+        existing.motion = "rest"
+        existing.wait = 0
+      } else {
+        existing.target = to
+        existing.pace = pace
+        existing.commit = false
+        existing.wait = order * DATE_REEL.stagger
+        existing.motion = "spring"
+        existing.spring.x = existing.pos
+        order++
+      }
+    }
+    for (const key of reels.keys()) {
+      if (!keep.has(key)) reels.delete(key)
+    }
+  }
+
+  const getSnapshots = (): DateReelColumnSnapshot[] => {
+    const out: DateReelColumnSnapshot[] = []
+    for (const reel of reels.values()) {
+      out.push({
+        type: reel.spec.type,
+        spec: reel.spec,
+        pos: reel.pos,
+        target: reel.target,
+        dragging: reel.motion === "drag",
+        rows: projectDateReelRows(reel.pos, reel.spec),
+      })
+    }
+    return out
+  }
+
+  const landIndex = (reel: InternalReelState, at: number) => {
+    const i = Math.round(at)
+    return reel.spec.cyclic ? i : Math.max(0, Math.min(reel.spec.count - 1, i))
+  }
+
+  const applyColumnCommit = (type: DateReelColumnType, value: number) => {
+    const nextParts: DateReelParts = { ...parts }
+    switch (type) {
+      case "year":
+        nextParts.year = value
+        break
+      case "month":
+        nextParts.month = value
+        break
+      case "day":
+        nextParts.day = value
+        break
+      case "minute":
+        nextParts.minute = value
+        break
+      case "second":
+        nextParts.second = value
+        break
+      case "hour":
+        if (hourCycle === 12) {
+          const isPm = nextParts.hour24 >= 12
+          const h12 = value === 12 ? 0 : value
+          nextParts.hour24 = h12 + (isPm ? 12 : 0)
+        } else {
+          nextParts.hour24 = value
+        }
+        break
+      case "dayPeriod":
+        if (value === 1 && nextParts.hour24 < 12) nextParts.hour24 += 12
+        if (value === 0 && nextParts.hour24 >= 12) nextParts.hour24 -= 12
+        break
+    }
+    const maxDay = daysInMonth(nextParts.year, nextParts.month)
+    nextParts.day = Math.max(1, Math.min(maxDay, nextParts.day))
+    parts = nextParts
+    rebuildSpecs(true, DATE_REEL.set)
+    initial.onCommit?.(composeDateReelValue(parts, mode), { ...parts })
+  }
+
+  const restReel = (reel: InternalReelState): boolean => {
+    reel.motion = "rest"
+    reel.spring.v = 0
+    if (reel.spec.cyclic) {
+      const wrapped = modInt(reel.target, reel.spec.count)
+      reel.pos += wrapped - reel.target
+      reel.target = wrapped
+    }
+    reel.spring.x = reel.pos
+    if (reel.commit) {
+      reel.commit = false
+      const nextVal = dateReelValueAt(reel.spec, reel.target)
+      if (nextVal !== reel.value) {
+        reel.value = nextVal
+        applyColumnCommit(reel.spec.type, nextVal)
+      }
+    }
+    return false
+  }
+
+  const stepReel = (reel: InternalReelState, dt: number): boolean => {
+    if (reel.motion === "rest" || reel.motion === "drag") return false
+    if (reel.wait > 0) {
+      reel.wait -= dt
+      return true
+    }
+    if (reducedMotion) {
+      reel.pos = reel.target
+      return restReel(reel)
+    }
+    if (reel.motion === "glide") {
+      const left = (reel.target - reel.pos) * Math.exp(-reel.rate * dt)
+      reel.pos = reel.target - left
+      reel.spring.v = reel.rate * left
+      if (Math.abs(left) < 0.002) {
+        reel.pos = reel.target
+        return restReel(reel)
+      }
+      return true
+    }
+    if (reel.motion === "wheel") {
+      reel.wheelIdle += dt
+      if (reel.wheelIdle > 0.15) reel.wheelTarget = landIndex(reel, reel.wheelTarget)
+      const moving = stepReelSpring(reel.spring, reel.wheelTarget, DATE_REEL.wheelSpring, dt)
+      reel.pos = reel.spring.x
+      if (!moving && reel.wheelIdle > 0.15) {
+        reel.target = reel.wheelTarget
+        return restReel(reel)
+      }
+      return true
+    }
+    const moving = stepReelSpring(reel.spring, reel.target, reel.pace, dt)
+    reel.pos = reel.spring.x
+    return moving ? true : restReel(reel)
+  }
+
+  const stepFrame = (dt: number): boolean => {
+    const safeDt = Math.min(0.05, Math.max(0, dt))
+    let moving = false
+    for (const reel of reels.values()) {
+      if (stepReel(reel, safeDt)) moving = true
+    }
+    return moving
+  }
+
+  const wake = () => {
+    if (rafHandle !== undefined) return
+    lastTick = Date.now()
+    const tick = () => {
+      rafHandle = undefined
+      const now = Date.now()
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000))
+      lastTick = now
+      const moving = stepFrame(dt)
+      initial.onFrame?.(getSnapshots())
+      if (moving) {
+        rafHandle = setTimeout(tick, 16)
+      }
+    }
+    rafHandle = setTimeout(tick, 16)
+  }
+
+  const settle = (
+    reel: InternalReelState,
+    target: number,
+    opts: { commit?: boolean; wait?: number; pace?: DateReelSpringSpec } = {}
+  ) => {
+    reel.target = target
+    reel.pace = opts.pace ?? DATE_REEL.spring
+    reel.commit = opts.commit ?? false
+    reel.wait = reducedMotion ? 0 : (opts.wait ?? 0)
+    reel.motion = "spring"
+    reel.spring.x = reel.pos
+    if (reducedMotion) {
+      reel.pos = target
+      restReel(reel)
+      initial.onFrame?.(getSnapshots())
+      return
+    }
+    wake()
+  }
+
+  rebuildSpecs(false, DATE_REEL.set)
+
+  return {
+    getSnapshots,
+    getParts: () => ({ ...parts }),
+    sync(opts) {
+      const modeChanged = opts.mode !== undefined && opts.mode !== mode
+      if (opts.mode !== undefined) mode = opts.mode
+      if (opts.locale !== undefined) locale = opts.locale
+      if (opts.minuteStep !== undefined) minuteStep = opts.minuteStep
+      if (opts.years !== undefined) years = opts.years
+      if (opts.hourCycle !== undefined || opts.locale !== undefined) {
+        hourCycle = resolveHourCycle(locale, opts.hourCycle ?? initial.hourCycle)
+      }
+      if (opts.reducedMotion !== undefined) reducedMotion = opts.reducedMotion
+      if (opts.value !== undefined) {
+        parts = parseDateReelValue(opts.value, mode, minuteStep)
+      }
+      rebuildSpecs(!modeChanged, opts.fromKey ? DATE_REEL.spring : DATE_REEL.set)
+      const anyMoving = Array.from(reels.values()).some((r) => r.motion !== "rest")
+      if (anyMoving) wake()
+      initial.onFrame?.(getSnapshots())
+    },
+    startDrag(type, clientY, now = Date.now()) {
+      const reel = reels.get(type)
+      if (!reel) return
+      reel.motion = "drag"
+      reel.wait = 0
+      reel.drag = {
+        y0: clientY,
+        pos0: reel.pos,
+        samples: [{ t: now, y: clientY }],
+        moved: 0,
+      }
+      initial.onFrame?.(getSnapshots())
+    },
+    moveDrag(type, clientY, now = Date.now()) {
+      const reel = reels.get(type)
+      const drag = reel?.drag
+      if (!reel || !drag) return
+      drag.moved = Math.max(drag.moved, Math.abs(clientY - drag.y0))
+      drag.samples.push({ t: now, y: clientY })
+      if (drag.samples.length > 8) drag.samples.shift()
+      const raw = drag.pos0 - (clientY - drag.y0) / DATE_REEL.drag
+      const { limit, resistance } = DATE_REEL.stretch
+      const last = reel.spec.count - 1
+      reel.pos = reel.spec.cyclic
+        ? raw
+        : raw < 0
+          ? -rubberBandReel(-raw, limit, resistance)
+          : raw > last
+            ? last + rubberBandReel(raw - last, limit, resistance)
+            : raw
+      initial.onFrame?.(getSnapshots())
+    },
+    endDrag(type, clientY, columnCenterY, now = Date.now()) {
+      const reel = reels.get(type)
+      const drag = reel?.drag
+      if (!reel || !drag) return
+      reel.drag = null
+      if (drag.moved < 4 && columnCenterY !== undefined) {
+        const R = DATE_REEL.radius * DATE_REEL.row
+        const y = Math.max(-1, Math.min(1, (clientY - columnCenterY) / R))
+        const rows = Math.asin(y) / DATE_REEL.angle
+        settle(reel, landIndex(reel, reel.pos + rows), { commit: true })
+        return
+      }
+      const recent = drag.samples.filter((s) => now - s.t < 60)
+      const first = recent[0]
+      const end = recent[recent.length - 1]
+      const span = first && end ? (end.t - first.t) / 1000 : 0
+      const v = span > 0.004 ? -((end!.y - first!.y) / DATE_REEL.drag) / span : 0
+      reel.spring.v = v
+      const past = !reel.spec.cyclic && (reel.pos < 0 || reel.pos > reel.spec.count - 1)
+      if (!past && Math.abs(v) > 0.5) {
+        const target = landIndex(reel, reel.pos + v / DATE_REEL.friction)
+        const rate = v / (target - reel.pos)
+        if (rate > 1 && rate < 8) {
+          reel.target = target
+          reel.rate = rate
+          reel.motion = "glide"
+          reel.commit = true
+          reel.wait = 0
+          wake()
+          return
+        }
+        settle(reel, target, { commit: true })
+        reel.spring.v = v
+        return
+      }
+      settle(reel, landIndex(reel, reel.pos), { commit: true })
+    },
+    wheel(type, deltaY) {
+      const reel = reels.get(type)
+      if (!reel) return
+      if (reel.motion !== "wheel") {
+        reel.wheelTarget = reel.motion === "rest" ? reel.target : reel.pos
+        reel.spring.x = reel.pos
+      }
+      reel.motion = "wheel"
+      reel.commit = true
+      reel.wait = 0
+      reel.wheelIdle = 0
+      reel.wheelTarget += deltaY / DATE_REEL.wheel
+      if (!reel.spec.cyclic) {
+        reel.wheelTarget = Math.max(0, Math.min(reel.spec.count - 1, reel.wheelTarget))
+      }
+      wake()
+    },
+    stepBy(type, delta) {
+      const reel = reels.get(type)
+      if (!reel) return
+      const next = landIndex(reel, reel.target + delta)
+      settle(reel, next, { commit: true, pace: DATE_REEL.spring })
+    },
+    setEdge(type, edge) {
+      const reel = reels.get(type)
+      if (!reel || reel.spec.cyclic) return
+      const next = edge === "first" ? 0 : reel.spec.count - 1
+      settle(reel, next, { commit: true, pace: DATE_REEL.spring })
+    },
+    stepFrame,
+    dispose() {
+      if (rafHandle !== undefined) {
+        clearTimeout(rafHandle)
+        rafHandle = undefined
+      }
+      reels.clear()
+    },
+  }
 }

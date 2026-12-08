@@ -19,6 +19,7 @@ import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../
 import type { FloatingAlign, FloatingSide } from "../floating.js"
 import { renderSlot, setRefs, useControllableState } from "../floating.js"
 import { buttonProps } from "../button.js"
+import { motion } from "../index.js"
 import { GlassButton } from "./glass-button.js"
 import {
   GlassPopupAnchor,
@@ -26,7 +27,7 @@ import {
   useGlassPopup,
 } from "./glass-popup.js"
 import type { GlassPopup } from "./glass-popup.js"
-import { GLASS_RADII, useGlassTheme } from "./tokens.js"
+import { GLASS_RADII, glassDurationMs, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
 interface GlassMenuContextValue {
@@ -222,8 +223,9 @@ export const GlassMenuTrigger = forwardRef<PublicInstance, GlassMenuTriggerProps
     }
 
     if (asChild) {
-      const triggerProps: Props = {
+      const triggerProps = {
         ...props,
+        cohesionGroup: popup.cohesionGroup,
         "aria-expanded": popup.open,
         onMouseDown: handleMouseDown,
         ...buttonProps({
@@ -232,7 +234,7 @@ export const GlassMenuTrigger = forwardRef<PublicInstance, GlassMenuTriggerProps
           onKeyUp: handleKeyUp,
           onClick: handleClick,
         }),
-      }
+      } as Props
       return renderSlot({ asChild: true, children, props: triggerProps, ref, defaultTabIndex: 0 })
     }
 
@@ -377,10 +379,11 @@ export const GlassMenuItem = forwardRef<PublicInstance, GlassMenuItemProps>(
     },
     ref
   ): ReactElement {
-    const { activeId, setActiveId, registerItem, closeAll } =
+    const { popup, activeId, setActiveId, registerItem, closeAll } =
       useMenu("GlassMenuItem")
-    const { surface, appearance } = useGlassTheme()
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     const [itemId] = useState(() => ++menuItemSeq)
+    const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, popup.tempo) / 1000
 
     const trigger = useCallback(() => {
       if (disabled) return
@@ -430,6 +433,7 @@ export const GlassMenuItem = forwardRef<PublicInstance, GlassMenuItemProps>(
           trigger()
         }}
         style={{
+          position: "relative",
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
@@ -439,13 +443,28 @@ export const GlassMenuItem = forwardRef<PublicInstance, GlassMenuItemProps>(
           paddingLeft: 10,
           paddingRight: 10,
           borderRadius: 12,
-          backgroundColor: highlighted ? hoverBg : "transparent",
+          backgroundColor: "transparent",
           opacity: disabled ? 0.45 : 1,
           cursor: disabled ? "default" : "pointer",
           userSelect: "none",
           ...style,
         }}
       >
+        <motion.div
+          initial={false}
+          animate={{ opacity: highlighted ? 1 : 0 }}
+          transition={{ duration: highlightSec, ease: "easeOut" }}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            borderRadius: 12,
+            backgroundColor: hoverBg,
+            pointerEvents: "none",
+          }}
+        />
         <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
           {typeof children === "string" || typeof children === "number" ? (
             <text style={{ color: textColor, fontSize: 13, fontWeight: "500" }}>
@@ -490,10 +509,11 @@ export const GlassMenuCheckboxItem = forwardRef<
   },
   ref
 ): ReactElement {
-  const { activeId, setActiveId, registerItem, closeAll } =
+  const { popup, activeId, setActiveId, registerItem, closeAll } =
     useMenu("GlassMenuCheckboxItem")
-  const { surface, appearance } = useGlassTheme()
+  const { surface, appearance, reducedMotion } = useGlassTheme()
   const [itemId] = useState(() => ++menuItemSeq)
+  const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, popup.tempo) / 1000
   const [checked, setChecked] = useControllableState({
     value: checkedProp,
     defaultValue: defaultChecked,
@@ -541,6 +561,7 @@ export const GlassMenuCheckboxItem = forwardRef<
         trigger()
       }}
       style={{
+        position: "relative",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
@@ -550,13 +571,28 @@ export const GlassMenuCheckboxItem = forwardRef<
         paddingLeft: 10,
         paddingRight: 10,
         borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
+        backgroundColor: "transparent",
         opacity: disabled ? 0.45 : 1,
         cursor: disabled ? "default" : "pointer",
         userSelect: "none",
         ...style,
       }}
     >
+      <motion.div
+        initial={false}
+        animate={{ opacity: highlighted ? 1 : 0 }}
+        transition={{ duration: highlightSec, ease: "easeOut" }}
+        style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          borderRadius: 12,
+          backgroundColor: hoverBg,
+          pointerEvents: "none",
+        }}
+      />
       {typeof children === "string" || typeof children === "number" ? (
         <text style={{ color: surface.textColor, fontSize: 13, fontWeight: "500" }}>
           {String(children)}
@@ -564,9 +600,14 @@ export const GlassMenuCheckboxItem = forwardRef<
       ) : (
         children
       )}
-      <text style={{ color: "#0a84ff", fontSize: 12, fontWeight: "700" }}>
-        {checked ? "✓" : ""}
-      </text>
+      <motion.div
+        initial={false}
+        animate={{ opacity: checked ? 1 : 0 }}
+        transition={{ duration: highlightSec, ease: "easeOut" }}
+        style={{ pointerEvents: "none" }}
+      >
+        <text style={{ color: "#0a84ff", fontSize: 12, fontWeight: "700" }}>✓</text>
+      </motion.div>
     </div>
   )
 })
@@ -637,12 +678,13 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
     },
     ref
   ): ReactElement {
-    const { activeId, setActiveId, registerItem, closeAll } =
+    const { popup, activeId, setActiveId, registerItem, closeAll } =
       useMenu("GlassMenuRadioItem")
     const radio = useContext(GlassMenuRadioContext)
-    const { surface, appearance } = useGlassTheme()
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     const [itemId] = useState(() => ++menuItemSeq)
     const selected = radio?.value === value
+    const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, popup.tempo) / 1000
 
     const trigger = useCallback(() => {
       if (disabled) return
@@ -685,6 +727,7 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
           trigger()
         }}
         style={{
+          position: "relative",
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
@@ -694,13 +737,28 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
           paddingLeft: 10,
           paddingRight: 10,
           borderRadius: 12,
-          backgroundColor: highlighted ? hoverBg : "transparent",
+          backgroundColor: "transparent",
           opacity: disabled ? 0.45 : 1,
           cursor: disabled ? "default" : "pointer",
           userSelect: "none",
           ...style,
         }}
       >
+        <motion.div
+          initial={false}
+          animate={{ opacity: highlighted ? 1 : 0 }}
+          transition={{ duration: highlightSec, ease: "easeOut" }}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            borderRadius: 12,
+            backgroundColor: hoverBg,
+            pointerEvents: "none",
+          }}
+        />
         {typeof children === "string" || typeof children === "number" ? (
           <text style={{ color: surface.textColor, fontSize: 13, fontWeight: "500" }}>
             {String(children)}
@@ -708,9 +766,14 @@ export const GlassMenuRadioItem = forwardRef<PublicInstance, GlassMenuRadioItemP
         ) : (
           children
         )}
-        <text style={{ color: "#0a84ff", fontSize: 11, fontWeight: "700" }}>
-          {selected ? "●" : ""}
-        </text>
+        <motion.div
+          initial={false}
+          animate={{ opacity: selected ? 1 : 0 }}
+          transition={{ duration: highlightSec, ease: "easeOut" }}
+          style={{ pointerEvents: "none" }}
+        >
+          <text style={{ color: "#0a84ff", fontSize: 11, fontWeight: "700" }}>●</text>
+        </motion.div>
       </div>
     )
   }
@@ -843,23 +906,37 @@ export function GlassMenuSub({
 
 export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style"> & { disabled?: boolean; style?: StyleDesc }>(
   function GlassMenuSubTrigger(
-    { disabled = false, style, onMouseEnter, onClick, children, ...props },
+    { disabled = false, style, onMouseEnter, onMouseLeave, onClick, children, ...props },
     ref
   ): ReactElement {
     const sub = useContext(GlassMenuSubContext)
     if (!sub) throw new Error("GlassMenuSubTrigger must be used inside <GlassMenuSub>")
-    const { activeId, setActiveId, registerItem } = useMenu("GlassMenuSubTrigger")
-    const { surface, appearance } = useGlassTheme()
+    const { popup, activeId, setActiveId, registerItem } = useMenu("GlassMenuSubTrigger")
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     const [itemId] = useState(() => ++menuItemSeq)
+    const hoverIntentRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, popup.tempo) / 1000
+    const hoverDelayMs = reducedMotion ? 0 : 90
+
+    const clearHoverIntent = useCallback(() => {
+      if (hoverIntentRef.current !== null) {
+        clearTimeout(hoverIntentRef.current)
+        hoverIntentRef.current = null
+      }
+    }, [])
+
+    useEffect(() => clearHoverIntent, [clearHoverIntent])
 
     const disabledRef = useRef(disabled)
     disabledRef.current = disabled
     const openSubRef = useRef(() => {})
     openSubRef.current = () => {
+      clearHoverIntent()
       if (!disabledRef.current) sub.popup.setOpen(true)
     }
     const closeSubRef = useRef(() => {})
     closeSubRef.current = () => {
+      clearHoverIntent()
       sub.popup.setOpen(false, false)
     }
 
@@ -896,14 +973,28 @@ export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style
           onMouseEnter?.(event)
           if (!disabled) {
             setActiveId(itemId)
-            sub.popup.setOpen(true)
+            clearHoverIntent()
+            if (hoverDelayMs <= 0) {
+              sub.popup.setOpen(true)
+            } else {
+              hoverIntentRef.current = setTimeout(() => {
+                hoverIntentRef.current = null
+                if (!disabledRef.current) sub.popup.setOpen(true)
+              }, hoverDelayMs)
+            }
           }
         }}
+        onMouseLeave={(event: EventPayload) => {
+          onMouseLeave?.(event)
+          clearHoverIntent()
+        }}
         onClick={(event: EventPayload) => {
+          clearHoverIntent()
           onClick?.(event)
           if (!disabled) sub.popup.setOpen(!sub.popup.open)
         }}
         style={{
+          position: "relative",
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
@@ -914,13 +1005,28 @@ export const GlassMenuSubTrigger = forwardRef<PublicInstance, Omit<Props, "style
           paddingRight: 10,
           borderRadius: 12,
           width: "100%",
-          backgroundColor: highlighted ? hoverBg : "transparent",
+          backgroundColor: "transparent",
           opacity: disabled ? 0.45 : 1,
           cursor: disabled ? "default" : "pointer",
           userSelect: "none",
           ...style,
         }}
       >
+        <motion.div
+          initial={false}
+          animate={{ opacity: highlighted ? 1 : 0 }}
+          transition={{ duration: highlightSec, ease: "easeOut" }}
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            borderRadius: 12,
+            backgroundColor: hoverBg,
+            pointerEvents: "none",
+          }}
+        />
         {typeof children === "string" || typeof children === "number" ? (
           <text style={{ color: surface.textColor, fontSize: 13, fontWeight: "500" }}>
             {String(children)}

@@ -26,10 +26,12 @@ import type {
   SelectTriggerProps,
   SelectValueProps,
 } from "../select.js"
+import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import {
   GLASS_OPTICS_PRESETS,
   GLASS_RADII,
+  glassDurationMs,
   useGlassTempo,
   useGlassTheme,
 } from "./tokens.js"
@@ -292,13 +294,14 @@ export const GlassSelectContent = forwardRef<PublicInstance, GlassSelectContentP
               ? undefined
               : (() => {
                   const ah = ctx?.anchorHeight ?? 40
+                  const side = props.side ?? "bottom"
                   return {
                     mode: "stretch" as const,
                     width: ctx?.anchorWidth ?? 200,
                     height: ah,
-                    offsetY: -(sideOffset + ah),
+                    offsetY: side === "top" ? sideOffset + ah : -(sideOffset + ah),
                     radius: Math.round(ah * 0.5),
-                    anchor: "top-start" as const,
+                    anchor: side === "top" ? ("bottom-start" as const) : ("top-start" as const),
                   }
                 })()
           }
@@ -368,15 +371,18 @@ export interface GlassSelectItemProps extends Omit<SelectItemProps, "style"> {
 
 export const GlassSelectItem = forwardRef<PublicInstance, GlassSelectItemProps>(
   function GlassSelectItem({ children, style, ...props }, ref): ReactElement {
-    const { surface, appearance } = useGlassTheme()
+    const ctx = useContext(GlassSelectContext)
+    const { surface, appearance, reducedMotion } = useGlassTheme()
     const hoverBg =
       appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
+    const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, ctx?.tempo) / 1000
 
     return (
       <SelectItem
         ref={ref}
         {...props}
         style={(state) => ({
+          position: "relative",
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
@@ -386,7 +392,7 @@ export const GlassSelectItem = forwardRef<PublicInstance, GlassSelectItemProps>(
           paddingLeft: 10,
           paddingRight: 10,
           borderRadius: 12,
-          backgroundColor: state.highlighted || state.selected ? hoverBg : "transparent",
+          backgroundColor: "transparent",
           opacity: state.disabled ? 0.45 : 1,
           cursor: state.disabled ? "default" : "pointer",
           ...style,
@@ -394,6 +400,21 @@ export const GlassSelectItem = forwardRef<PublicInstance, GlassSelectItemProps>(
       >
         {(state) => (
           <>
+            <motion.div
+              initial={false}
+              animate={{ opacity: state.highlighted ? 1 : 0 }}
+              transition={{ duration: highlightSec, ease: "easeOut" }}
+              style={{
+                position: "absolute",
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                borderRadius: 12,
+                backgroundColor: hoverBg,
+                pointerEvents: "none",
+              }}
+            />
             {typeof children === "function" ? (
               children(state)
             ) : typeof children === "string" || typeof children === "number" ? (
@@ -409,15 +430,14 @@ export const GlassSelectItem = forwardRef<PublicInstance, GlassSelectItemProps>(
             ) : (
               children
             )}
-            <text
-              style={{
-                color: "#0a84ff",
-                fontSize: 12,
-                fontWeight: "700",
-              }}
+            <motion.div
+              initial={false}
+              animate={{ opacity: state.selected ? 1 : 0 }}
+              transition={{ duration: highlightSec, ease: "easeOut" }}
+              style={{ pointerEvents: "none" }}
             >
-              {state.selected ? "✓" : ""}
-            </text>
+              <text style={{ color: "#0a84ff", fontSize: 12, fontWeight: "700" }}>✓</text>
+            </motion.div>
           </>
         )}
       </SelectItem>

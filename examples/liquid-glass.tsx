@@ -22,6 +22,7 @@ import {
   GlassCardFooter,
   GlassCardHeader,
   GlassCardTitle,
+  GlassDateReel,
   GlassDialog,
   GlassDialogBackdrop,
   GlassDialogClose,
@@ -38,6 +39,7 @@ import {
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
   GlassEffectContainer,
+  GlassGatherHost,
   GlassInput,
   GlassInputError,
   GlassLayer,
@@ -60,11 +62,16 @@ import {
   GlassPopoverDescription,
   GlassPopoverTitle,
   GlassPopoverTrigger,
+  GlassPopupAnchor,
+  GlassPopupSurface,
+  GlassPopupText,
   GlassProvider,
   GlassRangeSlider,
+  GlassReveal,
   GlassSearch,
   GlassSelect,
   GlassSlideToConfirm,
+  GlassSwap,
   GlassSweepHost,
   GlassSwitch,
   GlassTab,
@@ -72,13 +79,16 @@ import {
   GlassTabPanel,
   GlassTabs,
   GlassToaster,
+  gatherPage,
   render,
   sweepFrom,
   sweepPage,
   toast,
+  useGlassPopup,
 } from "@gpuix/react"
 import type {
   GlassAppearance,
+  GlassDateReelMode,
   GlassMaterial,
   GlassSearchLayer,
   GlassTempo,
@@ -439,9 +449,29 @@ export function App() {
   const [lensQuality, setLensQuality] = useState("high")
   const [actionRun, setActionRun] = useState(0)
   const [accordionVariant, setAccordionVariant] = useState<"pills" | "tiles">("pills")
+  const [reelMode, setReelMode] = useState<GlassDateReelMode>("datetime")
+  const [reelHourCycle, setReelHourCycle] = useState<12 | 24>(24)
+  const [reelValue, setReelValue] = useState("2026-08-18T14:30")
+  const [swapStage, setSwapStage] = useState(0)
+  const [revealOpen, setRevealOpen] = useState(false)
+  const [standaloneOpen, setStandaloneOpen] = useState(false)
+  const [gatherBtnBounds, setGatherBtnBounds] = useState<
+    { x: number; y: number; width: number; height: number } | undefined
+  >(undefined)
   const [sweepBtnBounds, setSweepBtnBounds] = useState<
     { x: number; y: number; width: number; height: number } | undefined
   >(undefined)
+  const [waveBtnBounds, setWaveBtnBounds] = useState<
+    { x: number; y: number; width: number; height: number } | undefined
+  >(undefined)
+  const standalonePopup = useGlassPopup({
+    open: standaloneOpen,
+    onOpenChange: setStandaloneOpen,
+    opening: "stretch",
+  })
+
+  const SWAP_LABELS = ["Idle", "Syncing...", "Verified"] as const
+  const currentSwapLabel = SWAP_LABELS[swapStage % SWAP_LABELS.length]!
 
   const handleClearCounter = useCallback(() => setCount(0), [])
 
@@ -608,6 +638,7 @@ export function App() {
               <GlassTab value="optics">Optics & Controls</GlassTab>
               <GlassTab value="popups">Popups & Menus</GlassTab>
               <GlassTab value="interactive">Interactive</GlassTab>
+              <GlassTab value="motion">Date & Motion</GlassTab>
             </GlassTabList>
 
             <GlassTabPanel value="optics">
@@ -713,8 +744,8 @@ export function App() {
                             </GlassMenuSubContent>
                           </GlassMenuSub>
                           <GlassMenuSeparator />
-                          <GlassMenuItem shortcut="Mod+R" onSelect={() => setBlur(18)}>
-                            Reset Blur
+                          <GlassMenuItem shortcut="Mod+R" onSelect={() => setOpticsResetSeq((n) => n + 1)}>
+                            Reset Optics
                           </GlassMenuItem>
                         </GlassMenuContent>
                       </GlassMenu>
@@ -734,6 +765,30 @@ export function App() {
                     <text style={{ color: ink, fontSize: 13 }}>{`Auto-Save: ${autoSave ? "On" : "Off"}`}</text>
                     <text style={{ color: ink, fontSize: 13 }}>{`Lens Quality: ${lensQuality}`}</text>
                     <text style={{ color: ink, fontSize: 13 }}>{`Tempo: ${tempo}`}</text>
+                    <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 8 }}>
+                      <GlassPopupAnchor popup={standalonePopup}>
+                        <GlassButton
+                          ref={standalonePopup.anchorRef}
+                          size="sm"
+                          onClick={() => setStandaloneOpen((v) => !v)}
+                        >
+                          {standaloneOpen ? "Close Surface" : "GlassPopupSurface"}
+                        </GlassButton>
+                        <GlassPopupSurface
+                          side="bottom"
+                          align="start"
+                          material={material}
+                          surfaceStyle={{ width: 320, padding: 12, gap: 4 }}
+                        >
+                          <GlassPopupText weight="700" size={13}>
+                            Standalone Popup Surface
+                          </GlassPopupText>
+                          <GlassPopupText muted size={12}>
+                            Anchored primitive for Popover & Menu.
+                          </GlassPopupText>
+                        </GlassPopupSurface>
+                      </GlassPopupAnchor>
+                    </div>
                   </GlassCardContent>
                 </GlassCard>
               </div>
@@ -792,7 +847,7 @@ export function App() {
                       Slide to publish batch
                     </GlassSlideToConfirm>
 
-                    <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                    <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <GlassButton
                         size="sm"
                         onClick={() => toast.success("Saved optics preset")}
@@ -825,12 +880,47 @@ export function App() {
                             ...(sweepBtnBounds
                               ? sweepFrom(sweepBtnBounds, "center")
                               : { from: "center" }),
+                            style: "orb",
                             work,
                             change,
                           })
                         }}
                       >
                         Sweep Theme
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        onLayout={(event) => {
+                          if (
+                            typeof event.x === "number" &&
+                            typeof event.y === "number" &&
+                            typeof event.width === "number" &&
+                            typeof event.height === "number"
+                          ) {
+                            setWaveBtnBounds({
+                              x: event.x,
+                              y: event.y,
+                              width: event.width,
+                              height: event.height,
+                            })
+                          }
+                        }}
+                        onClick={() => {
+                          const work = wait(350)
+                          const change = () =>
+                            setAppearance((prev) => (prev === "light" ? "dark" : "light"))
+                          sweepPage({
+                            ...(waveBtnBounds
+                              ? sweepFrom(waveBtnBounds, "center")
+                              : { from: "center" }),
+                            style: "wave",
+                            colors: ["#06b6d4", "#3b82f6", "#8b5cf6", "#f8fafc"],
+                            work,
+                            change,
+                          })
+                        }}
+                      >
+                        Wave Theme
                       </GlassButton>
                     </div>
                   </GlassCardContent>
@@ -891,11 +981,234 @@ export function App() {
                 </GlassCard>
               </div>
             </GlassTabPanel>
+
+            <GlassTabPanel value="motion">
+              <div style={{ display: "flex", flexDirection: "row", gap: 18, alignItems: "stretch" }}>
+                <GlassCard material={material} style={{ width: 510 }}>
+                  <GlassCardHeader>
+                    <GlassCardTitle>GlassDateReel (3D Cylinder Wheel)</GlassCardTitle>
+                    <GlassCardDescription>
+                      Drag columns, click above/below center, flick with inertia, or use arrow keys.
+                    </GlassCardDescription>
+                  </GlassCardHeader>
+                  <GlassCardContent>
+                    <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                      <GlassButtonGroup size="sm" material="tinted" aria-label="Reel Mode">
+                        <GlassButtonGroupItem
+                          active={reelMode === "datetime"}
+                          onClick={() => {
+                            setReelMode("datetime")
+                            setReelValue("2026-08-18T14:30")
+                          }}
+                        >
+                          DateTime
+                        </GlassButtonGroupItem>
+                        <GlassButtonGroupItem
+                          active={reelMode === "date"}
+                          onClick={() => {
+                            setReelMode("date")
+                            setReelValue("2026-08-18")
+                          }}
+                        >
+                          Date
+                        </GlassButtonGroupItem>
+                        <GlassButtonGroupItem
+                          active={reelMode === "time"}
+                          onClick={() => {
+                            setReelMode("time")
+                            setReelValue("14:30")
+                          }}
+                        >
+                          Time
+                        </GlassButtonGroupItem>
+                      </GlassButtonGroup>
+
+                      <GlassButton
+                        size="sm"
+                        onClick={() => setReelHourCycle((h) => (h === 24 ? 12 : 24))}
+                      >
+                        {`${reelHourCycle}h`}
+                      </GlassButton>
+                      <GlassButton
+                        size="sm"
+                        onClick={() =>
+                          setReelValue(
+                            reelMode === "time"
+                              ? "09:15"
+                              : reelMode === "date"
+                                ? "2026-11-24"
+                                : "2026-11-24T09:15"
+                          )
+                        }
+                      >
+                        Spring Jump
+                      </GlassButton>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "row",
+                        alignSelf: "flex-start",
+                        paddingTop: 6,
+                        paddingBottom: 6,
+                      }}
+                    >
+                      <GlassDateReel
+                        mode={reelMode}
+                        hourCycle={reelHourCycle}
+                        value={reelValue}
+                        onValueChange={setReelValue}
+                        material={material}
+                      />
+                    </div>
+                    <text style={{ fontSize: 12, color: ink, opacity: 0.78 }}>
+                      {`ISO Value: ${reelValue}`}
+                    </text>
+                  </GlassCardContent>
+                </GlassCard>
+
+                <GlassCard material={material} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+                  <GlassCardHeader>
+                    <GlassCardTitle>Swap, Reveal & Gather Ripples</GlassCardTitle>
+                    <GlassCardDescription>
+                      Per-character GlassSwap, smooth width GlassReveal, and GPU gather/wave distortions.
+                    </GlassCardDescription>
+                  </GlassCardHeader>
+                  <GlassCardContent>
+                    <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <GlassButton
+                        size="md"
+                        variant="prominent"
+                        tint={0.78}
+                        onClick={() => setSwapStage((s) => s + 1)}
+                      >
+                        <GlassSwap
+                          swapKey={currentSwapLabel}
+                          textStyle={{ color: "#ffffff", fontSize: 14, fontWeight: "600" }}
+                        >
+                          {currentSwapLabel}
+                        </GlassSwap>
+                      </GlassButton>
+
+                      <GlassButton
+                        size="sm"
+                        onClick={() => setRevealOpen((v) => !v)}
+                      >
+                        {revealOpen ? "Collapse Reveal" : "Pin Reveals"}
+                      </GlassButton>
+                    </div>
+
+                    <GlassButtonGroup
+                      size="md"
+                      material="tinted"
+                      aria-label="Reveal Toolbar"
+                      style={{ alignSelf: "flex-start" }}
+                    >
+                      <GlassButtonGroupItem
+                        icon="★"
+                        active={revealOpen}
+                        onClick={() => toast.info("Starred optical sample")}
+                      >
+                        <GlassReveal open={revealOpen} word="Starred" keep={false} fontSize={13} color={ink} />
+                      </GlassButtonGroupItem>
+                      <GlassButtonGroupSeparator />
+                      <GlassButtonGroupItem
+                        icon="✎"
+                        reveal="Edit"
+                        onClick={() => toast("Opened inspector")}
+                      />
+                      <GlassButtonGroupSeparator />
+                      <GlassButtonGroupItem
+                        icon="↗"
+                        reveal="Share"
+                        onClick={() => toast.success("Copied bundle link")}
+                      />
+                    </GlassButtonGroup>
+
+                    <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 }}>
+                      <GlassButton
+                        size="sm"
+                        onLayout={(event) => {
+                          if (
+                            typeof event.x === "number" &&
+                            typeof event.y === "number" &&
+                            typeof event.width === "number" &&
+                            typeof event.height === "number"
+                          ) {
+                            setGatherBtnBounds({
+                              x: event.x,
+                              y: event.y,
+                              width: event.width,
+                              height: event.height,
+                            })
+                          }
+                        }}
+                        onClick={() => {
+                          const at = gatherBtnBounds
+                            ? {
+                                x: gatherBtnBounds.x + gatherBtnBounds.width * 0.5,
+                                y: gatherBtnBounds.y + gatherBtnBounds.height * 0.5,
+                              }
+                            : undefined
+                          gatherPage({ at })
+                        }}
+                      >
+                        Gather Ripple
+                      </GlassButton>
+
+                      <GlassButton
+                        size="sm"
+                        onClick={() =>
+                          sweepPage({
+                            style: "orb",
+                            from: "center",
+                            work: wait(250),
+                            colors: ["#06b6d4", "#3b82f6", "#8b5cf6", "#f8fafc"],
+                          })
+                        }
+                      >
+                        Orb Sweep
+                      </GlassButton>
+
+                      <GlassButton
+                        size="sm"
+                        onClick={() =>
+                          sweepPage({
+                            style: "wave",
+                            from: "top",
+                            work: wait(250),
+                            colors: ["#06b6d4", "#3b82f6", "#8b5cf6", "#f8fafc"],
+                          })
+                        }
+                      >
+                        Top Wave
+                      </GlassButton>
+
+                      <GlassButton
+                        size="sm"
+                        onClick={() =>
+                          sweepPage({
+                            style: "wave",
+                            from: "left",
+                            work: wait(250),
+                            colors: ["#10b981", "#38bdf8", "#818cf8", "#ffffff"],
+                          })
+                        }
+                      >
+                        Left Wave
+                      </GlassButton>
+                    </div>
+                  </GlassCardContent>
+                </GlassCard>
+              </div>
+            </GlassTabPanel>
           </GlassTabs>
         </GlassEffectContainer>
 
         <GlassToaster />
         <GlassSweepHost />
+        <GlassGatherHost />
       </div>
     </GlassProvider>
   )

@@ -9,6 +9,7 @@ import {
 } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { rankGlassSearchItems } from "@gpuix/native/glass"
+import { glassDurationMs } from "@gpuix/native/glass"
 import type { GlassSearchItem, GlassSearchLayer } from "@gpuix/native/glass"
 import type { EventPayload } from "@gpuix/native"
 import type { GlassDroplet, GlassProps, KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
@@ -55,6 +56,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
       defaultLayer = null,
       onLayerChange,
       layersAfter = 2000,
+      arrive = true,
       empty = "No results",
       limit = 50,
       material = "clear",
@@ -66,7 +68,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
     ref
   ): ReactElement {
     const { surface, appearance, reducedMotion } = useGlassTheme()
-    useGlassTempo(tempoProp)
+    const resolvedTempo = useGlassTempo(tempoProp)
     const cohesionGroup = `search-${useId()}`
     const [query, setQuery] = useState("")
     const [activeLayerValue, setActiveLayerValue] = useState<string | null>(defaultLayer)
@@ -178,6 +180,11 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
       [onQueryChange]
     )
 
+    const clearAfterAction = useCallback(() => {
+      setQuery("")
+      onQueryChange?.("")
+    }, [onQueryChange])
+
     const triggerHit = useCallback(
       (hit: SearchHit) => {
         if (hit.item.disabled || !onAction) return
@@ -185,12 +192,17 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
         if (result && typeof (result as Promise<unknown>).then === "function") {
           setPendingItemValue(hit.item.value)
           void (result as Promise<unknown>).then(
-            () => setPendingItemValue(null),
+            () => {
+              setPendingItemValue(null)
+              clearAfterAction()
+            },
             () => setPendingItemValue(null)
           )
+        } else {
+          clearAfterAction()
         }
       },
-      [onAction]
+      [clearAfterAction, onAction]
     )
 
     const effectiveShowLayers =
@@ -200,6 +212,29 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
           layers.length > 1 &&
           (layersAfter <= 0 || showLayers)))
     const showPopup = query.trim().length > 0 || (focused && hits.length > 0)
+    const exitMs = reducedMotion ? 0 : glassDurationMs(120, 80, resolvedTempo)
+    const [popupMounted, setPopupMounted] = useState(showPopup)
+    const [prevShowPopup, setPrevShowPopup] = useState(showPopup)
+    if (showPopup !== prevShowPopup) {
+      setPrevShowPopup(showPopup)
+      if (showPopup) setPopupMounted(true)
+    }
+    useEffect(() => {
+      if (showPopup) {
+        setPopupMounted(true)
+        return
+      }
+      if (exitMs <= 0) {
+        setPopupMounted(false)
+        return
+      }
+      const timer = setTimeout(() => setPopupMounted(false), exitMs)
+      return () => clearTimeout(timer)
+    }, [exitMs, showPopup])
+    const leavingPopup = popupMounted && !showPopup
+    const clearMotionSec = reducedMotion ? 0 : glassDurationMs(280, 180, resolvedTempo) / 1000
+    const pillMotionSec = reducedMotion ? 0 : glassDurationMs(300, 190, resolvedTempo) / 1000
+    const rowHighlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, resolvedTempo) / 1000
     const hoverBg =
       appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
 
@@ -266,7 +301,8 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             cohesion={48}
             cohesionGroup={cohesionGroup}
             droplets={searchDroplets}
-            animateBounds
+            tempo={resolvedTempo}
+            animateBounds={!reducedMotion}
             onLayout={(e) => {
               if (typeof e.width === "number") setAnchorWidth(e.width)
             }}
@@ -355,6 +391,24 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                     event.preventDefault()
                     triggerHit(chosen)
                   }
+                } else if (
+                  (event.key === "right" || event.key === "ArrowRight") &&
+                  showPopup &&
+                  hits.length > 0
+                ) {
+                  const top = hits[highlightedIndex] ?? hits[0]
+                  if (top && top.item.label !== query) {
+                    event.preventDefault()
+                    setQuery(top.item.label)
+                    onQueryChange?.(top.item.label)
+                  }
+                } else if (
+                  (event.key === "backspace" || event.key === "Backspace") &&
+                  query.length === 0 &&
+                  activeLayerValue !== null
+                ) {
+                  event.preventDefault()
+                  selectLayer(null)
                 } else if (event.key === "escape") {
                   setQuery("")
                   onQueryChange?.("")
@@ -377,7 +431,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             <motion.div
               initial={reducedMotion ? false : { opacity: 0, left: -24 }}
               animate={{ opacity: 1, left: 0 }}
-              transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.22, 1.14, 0.36, 1] }}
+              transition={{ duration: clearMotionSec, ease: [0.22, 1.14, 0.36, 1] }}
               aria-label="Clear search"
               {...buttonProps({
                 tabIndex: 0,
@@ -422,7 +476,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
                   key={layer.value}
                   initial={reducedMotion ? false : { opacity: 0, top: -32 }}
                   animate={{ opacity: 1, top: 0 }}
-                  transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.22, 1.12, 0.36, 1] }}
+                  transition={{ duration: pillMotionSec, ease: [0.22, 1.12, 0.36, 1] }}
                   onLayout={(e: EventPayload) => {
                     if (typeof e.width === "number") {
                       const w = e.width
@@ -457,7 +511,7 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
           </div>
         ) : null}
 
-        {showPopup ? (
+        {popupMounted ? (
           <anchored
             side="bottom"
             align="start"
@@ -466,97 +520,132 @@ export const GlassSearch = forwardRef<PublicInstance, GlassSearchProps>(
             snapMargin={8}
             deferred
             priority={1}
-            occlude
-            style={{ backgroundColor: "transparent" }}
+            occlude={!leavingPopup}
+            style={{
+              backgroundColor: "transparent",
+              pointerEvents: leavingPopup ? "none" : undefined,
+            }}
           >
-            <GlassLayer
-              defaults={GLASS_OPTICS_PRESETS.popup}
-              role="listbox"
-              aria-label={label}
-              variant="clear"
-              material="clear"
-              bendMode="radial"
-              tintAlpha={material === "clear" ? Math.min(tint, 0.52) : tint}
-              cohesion={48}
-              cohesionGroup={cohesionGroup}
-              cohesionMode="transient"
-              morphFrom={
-                reducedMotion
-                  ? undefined
-                  : {
-                      mode: "stretch",
-                      width: anchorWidth,
-                      height: 40,
-                      offsetY: -(8 + 40),
-                      radius: 20,
-                      anchor: "top-start",
-                    }
-              }
+            <motion.div
+              initial={reducedMotion || !arrive ? false : { opacity: 0, top: -4 }}
+              animate={leavingPopup ? { opacity: 0, top: -6 } : { opacity: 1, top: 0 }}
+              transition={{
+                duration: leavingPopup ? exitMs / 1000 : rowHighlightSec,
+                ease: [0.22, 1, 0.36, 1],
+              }}
               style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-                padding: 8,
-                width: anchorWidth,
-                maxHeight: 280,
-                overflowY: "scroll",
-                borderRadius: GLASS_RADII.popup,
+                position: "relative",
+                backgroundColor: "transparent",
+                pointerEvents: leavingPopup ? "none" : undefined,
               }}
             >
-              {hits.length === 0 ? (
-                <div style={{ padding: 12 }}>
-                  {typeof empty === "string" ? (
-                    <text style={{ color: surface.mutedTextColor, fontSize: 13 }}>{empty}</text>
-                  ) : (
-                    empty
-                  )}
-                </div>
-              ) : (
-                hits.map((hit, idx) => {
-                  const active = idx === highlightedIndex
-                  const pending = pendingItemValue === hit.item.value
-                  return (
-                    <div
-                      key={`${hit.layer.value}-${hit.item.value}`}
-                      role="option"
-                      aria-selected={active}
-                      aria-disabled={hit.item.disabled || undefined}
-                      onMouseEnter={() => setHighlightedIndex(idx)}
-                      onClick={() => triggerHit(hit)}
-                      style={{
-                        display: "flex",
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        paddingTop: 7,
-                        paddingBottom: 7,
-                        borderRadius: 12,
-                        backgroundColor: active ? hoverBg : "transparent",
-                        opacity: hit.item.disabled ? 0.45 : 1,
-                        cursor: hit.item.disabled ? "default" : "pointer",
-                      }}
-                    >
-                      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                        <text style={{ color: surface.textColor, fontSize: 13, fontWeight: "600" }}>
-                          {hit.item.label}
-                        </text>
-                        {hit.item.description ? (
-                          <text style={{ color: surface.mutedTextColor, fontSize: 11 }}>
-                            {hit.item.description}
+              <GlassLayer
+                defaults={GLASS_OPTICS_PRESETS.popup}
+                role={leavingPopup ? undefined : "listbox"}
+                aria-label={leavingPopup ? undefined : label}
+                aria-hidden={leavingPopup || undefined}
+                variant="clear"
+                material="clear"
+                bendMode="radial"
+                tintAlpha={material === "clear" ? Math.min(tint, 0.52) : tint}
+                cohesion={48}
+                cohesionGroup={cohesionGroup}
+                cohesionMode="transient"
+                tempo={resolvedTempo}
+                morphFrom={
+                  reducedMotion || !arrive
+                    ? undefined
+                    : {
+                        mode: "stretch",
+                        width: anchorWidth,
+                        height: 40,
+                        offsetY: -(8 + 40),
+                        radius: 20,
+                        anchor: "top-start",
+                      }
+                }
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  padding: 8,
+                  width: anchorWidth,
+                  maxHeight: 280,
+                  overflowY: "scroll",
+                  borderRadius: GLASS_RADII.popup,
+                }}
+              >
+                {hits.length === 0 ? (
+                  <div style={{ padding: 12 }}>
+                    {typeof empty === "string" ? (
+                      <text style={{ color: surface.mutedTextColor, fontSize: 13 }}>{empty}</text>
+                    ) : (
+                      empty
+                    )}
+                  </div>
+                ) : (
+                  hits.map((hit, idx) => {
+                    const active = idx === highlightedIndex
+                    const pending = pendingItemValue === hit.item.value
+                    return (
+                      <div
+                        key={`${hit.layer.value}-${hit.item.value}`}
+                        role="option"
+                        aria-selected={active}
+                        aria-disabled={hit.item.disabled || undefined}
+                        onMouseEnter={() => setHighlightedIndex(idx)}
+                        onClick={() => triggerHit(hit)}
+                        style={{
+                          position: "relative",
+                          display: "flex",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          paddingLeft: 10,
+                          paddingRight: 10,
+                          paddingTop: 7,
+                          paddingBottom: 7,
+                          borderRadius: 12,
+                          backgroundColor: "transparent",
+                          opacity: hit.item.disabled ? 0.45 : 1,
+                          cursor: hit.item.disabled ? "default" : "pointer",
+                        }}
+                      >
+                        <motion.div
+                          initial={false}
+                          animate={{ opacity: active ? 1 : 0 }}
+                          transition={{ duration: rowHighlightSec, ease: "easeOut" }}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                            left: 0,
+                            borderRadius: 12,
+                            backgroundColor: hoverBg,
+                            pointerEvents: "none",
+                          }}
+                        />
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <text style={{ color: surface.textColor, fontSize: 13, fontWeight: "600" }}>
+                            {hit.item.label}
                           </text>
-                        ) : null}
+                          {hit.item.description ? (
+                            <text style={{ color: surface.mutedTextColor, fontSize: 11 }}>
+                              {hit.item.description}
+                            </text>
+                          ) : null}
+                        </div>
+                        <text style={{ color: surface.mutedTextColor, fontSize: 11 }}>
+                          {pending ? "◌" : hit.layer.label}
+                        </text>
                       </div>
-                      <text style={{ color: surface.mutedTextColor, fontSize: 11 }}>
-                        {pending ? "◌" : hit.layer.label}
-                      </text>
-                    </div>
-                  )
-                })
-              )}
-            </GlassLayer>
+                    )
+                  })
+                )}
+              </GlassLayer>
+            </motion.div>
           </anchored>
         ) : null}
       </div>

@@ -1,6 +1,8 @@
 import {
+  Children,
   createContext,
   forwardRef,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -11,6 +13,7 @@ import {
 import type { ReactElement, ReactNode } from "react"
 import {
   createAccordionController,
+  glassDurationMs,
   isGlassActivateKey,
   toggleGlassAccordionValue,
 } from "@gpuix/native/glass"
@@ -42,11 +45,13 @@ interface GlassAccordionContextValue {
   multiple: boolean
   collapsible: boolean
   disabled: boolean
+  bounce: boolean
   keepMounted: boolean
   tint?: number
   blur?: number
   optics?: GlassProps["optics"]
   tempo: GlassTempo
+  itemOrder: string[]
   toggleItem: (itemValue: string) => void
   openAdjacent: (currentValue: string, delta: -1 | 1) => void
   registerItem: (record: AccordionItemRecord) => void
@@ -55,6 +60,7 @@ interface GlassAccordionContextValue {
 }
 
 const GlassAccordionContext = createContext<GlassAccordionContextValue | null>(null)
+const GlassAccordionOrderContext = createContext<readonly string[] | null>(null)
 const GlassAccordionItemContext = createContext<{
   value: string
   isOpen: boolean
@@ -100,6 +106,7 @@ export function GlassAccordion({
   multiple = false,
   collapsible = true,
   disabled = false,
+  bounce = true,
   tint,
   blur,
   optics,
@@ -112,6 +119,7 @@ export function GlassAccordion({
   const { renderer } = useGpuix()
   const resolvedTempo = useGlassTempo(tempoProp)
   const itemsRef = useRef<AccordionItemRecord[]>([])
+  const [registeredOrder, setRegisteredOrder] = useState<string[]>([])
   const [controllerValue, setControllerValue] = useState<string[]>(
     () => controller?.getValue() ?? defaultValue
   )
@@ -140,6 +148,15 @@ export function GlassAccordion({
     [collapsible, disabled, multiple, setValue, value]
   )
 
+  const syncRegisteredOrder = useCallback(() => {
+    const nextOrder = itemsRef.current.map((i) => i.value)
+    setRegisteredOrder((prev) =>
+      prev.length === nextOrder.length && prev.every((v, idx) => v === nextOrder[idx])
+        ? prev
+        : nextOrder
+    )
+  }, [])
+
   const registerItem = useCallback((record: AccordionItemRecord) => {
     const existing = itemsRef.current.find((i) => i.value === record.value)
     if (existing) {
@@ -147,12 +164,14 @@ export function GlassAccordion({
       existing.triggerInstance = record.triggerInstance
     } else {
       itemsRef.current.push(record)
+      syncRegisteredOrder()
     }
-  }, [])
+  }, [syncRegisteredOrder])
 
   const unregisterItem = useCallback((itemValue: string) => {
     itemsRef.current = itemsRef.current.filter((i) => i.value !== itemValue)
-  }, [])
+    syncRegisteredOrder()
+  }, [syncRegisteredOrder])
 
   const openAdjacent = useCallback(
     (currentValue: string, delta: -1 | 1) => {
@@ -186,6 +205,8 @@ export function GlassAccordion({
     [renderer]
   )
 
+  const itemOrder = registeredOrder
+
   const ctx = useMemo<GlassAccordionContextValue>(
     () => ({
       variant,
@@ -193,11 +214,13 @@ export function GlassAccordion({
       multiple,
       collapsible,
       disabled,
+      bounce,
       keepMounted,
       tint,
       blur,
       optics,
       tempo: resolvedTempo,
+      itemOrder,
       toggleItem,
       openAdjacent,
       registerItem,
@@ -210,11 +233,13 @@ export function GlassAccordion({
       multiple,
       collapsible,
       disabled,
+      bounce,
       keepMounted,
       tint,
       blur,
       optics,
       resolvedTempo,
+      itemOrder,
       toggleItem,
       openAdjacent,
       registerItem,
@@ -229,7 +254,8 @@ export function GlassAccordion({
         style={{
           display: "flex",
           flexDirection: "column",
-          gap: variant === "pills" ? 12 : 4,
+          alignItems: variant === "pills" ? "flex-start" : "stretch",
+          gap: variant === "pills" ? 12 : 2,
           ...style,
         }}
       >
@@ -245,19 +271,31 @@ export function GlassAccordionList({
   ...props
 }: Props): ReactElement {
   const { variant } = useAccordion("GlassAccordionList")
+  const childOrder = useMemo(() => {
+    const out: string[] = []
+    Children.forEach(children, (child) => {
+      if (isValidElement<{ value?: unknown }>(child) && typeof child.props?.value === "string") {
+        out.push(child.props.value)
+      }
+    })
+    return out
+  }, [children])
+
   return (
-    <div
-      {...props}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: variant === "pills" ? "stretch" : "stretch",
-        gap: variant === "pills" ? 12 : 4,
-        ...style,
-      }}
-    >
-      {children}
-    </div>
+    <GlassAccordionOrderContext.Provider value={childOrder}>
+      <div
+        {...props}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: variant === "pills" ? "flex-start" : "stretch",
+          gap: variant === "pills" ? 12 : 2,
+          ...style,
+        }}
+      >
+        {children}
+      </div>
+    </GlassAccordionOrderContext.Provider>
   )
 }
 
@@ -272,9 +310,54 @@ export const GlassAccordionItem = forwardRef<PublicInstance, GlassAccordionItemP
     ref
   ): ReactElement {
     const acc = useAccordion("GlassAccordionItem")
+    const listOrder = useContext(GlassAccordionOrderContext)
+    const { reducedMotion } = useGlassTheme()
     const isOpen = acc.value.includes(value)
     const disabled = acc.disabled || itemDisabled
     const isTiles = acc.variant === "tiles"
+    const [togglePulse, setTogglePulse] = useState(0)
+    const prevOpenRef = useRef(isOpen)
+    useEffect(() => {
+      if (prevOpenRef.current !== isOpen) {
+        prevOpenRef.current = isOpen
+        setTogglePulse((n) => n + 1)
+      }
+    }, [isOpen])
+
+    const order = listOrder && listOrder.length > 0 ? listOrder : acc.itemOrder
+    const cornerRadii = useMemo(() => {
+      const r = isTiles ? GLASS_RADII.accordionTile : GLASS_RADII.accordionPill
+      if (!isTiles || isOpen) {
+        return {
+          borderRadius: r,
+          borderTopLeftRadius: r,
+          borderTopRightRadius: r,
+          borderBottomLeftRadius: r,
+          borderBottomRightRadius: r,
+        }
+      }
+      const idx = order.indexOf(value)
+      if (idx === -1) {
+        return {
+          borderRadius: r,
+          borderTopLeftRadius: r,
+          borderTopRightRadius: r,
+          borderBottomLeftRadius: r,
+          borderBottomRightRadius: r,
+        }
+      }
+      const prevTouching = idx > 0 && !acc.value.includes(order[idx - 1]!)
+      const nextTouching = idx < order.length - 1 && !acc.value.includes(order[idx + 1]!)
+      const topR = prevTouching ? 0 : r
+      const bottomR = nextTouching ? 0 : r
+      return {
+        borderRadius: r,
+        borderTopLeftRadius: topR,
+        borderTopRightRadius: topR,
+        borderBottomLeftRadius: bottomR,
+        borderBottomRightRadius: bottomR,
+      }
+    }, [acc.value, isOpen, isTiles, order, value])
 
     const itemCtx = useMemo(
       () => ({ value, isOpen, disabled }),
@@ -292,13 +375,15 @@ export const GlassAccordionItem = forwardRef<PublicInstance, GlassAccordionItemP
           tintAlpha={acc.tint}
           blur={acc.blur}
           optics={acc.optics}
-          animateBounds
+          tempo={acc.tempo}
+          pulse={acc.bounce ? togglePulse : 0}
+          animateBounds={!reducedMotion}
           disabled={disabled}
           {...props}
           style={{
             display: "flex",
             flexDirection: "column",
-            borderRadius: isTiles ? GLASS_RADII.accordionTile : GLASS_RADII.accordionPill,
+            ...cornerRadii,
             marginTop: isTiles && isOpen ? 10 : 0,
             marginBottom: isTiles && isOpen ? 10 : 0,
             opacity: disabled ? 0.52 : 1,
@@ -319,14 +404,15 @@ export const GlassAccordionTrigger = forwardRef<PublicInstance, Props>(
     const { surface } = useGlassTheme()
     const triggerRef = useRef<PublicInstance | null>(null)
 
+    const { registerItem, unregisterItem } = acc
     useEffect(() => {
-      acc.registerItem({
+      registerItem({
         value: item.value,
         disabled: item.disabled,
         triggerInstance: triggerRef.current,
       })
-      return () => acc.unregisterItem(item.value)
-    }, [acc, item.disabled, item.value])
+      return () => unregisterItem(item.value)
+    }, [item.disabled, item.value, registerItem, unregisterItem])
 
     return (
       <div
@@ -394,6 +480,7 @@ export const GlassAccordionContent = forwardRef<PublicInstance, GlassAccordionCo
     const acc = useAccordion("GlassAccordionContent")
     const item = useAccordionItem("GlassAccordionContent")
     const { surface, reducedMotion } = useGlassTheme()
+    const contentSec = reducedMotion ? 0 : glassDurationMs(240, 150, acc.tempo) / 1000
     const keep = itemKeepMounted ?? acc.keepMounted
 
     if (!item.isOpen && !keep) return null
@@ -416,9 +503,9 @@ export const GlassAccordionContent = forwardRef<PublicInstance, GlassAccordionCo
           initial={reducedMotion ? false : { opacity: 0, top: 10 }}
           animate={{ opacity: item.isOpen ? 1 : 0, top: item.isOpen ? 0 : 10 }}
           transition={{
-            duration: reducedMotion ? 0 : 0.24,
+            duration: contentSec,
             delay: reducedMotion ? 0 : 0.04,
-            ease: [0.22, 1.14, 0.36, 1],
+            ease: acc.bounce ? [0.22, 1.14, 0.36, 1] : [0.22, 1, 0.36, 1],
           }}
           style={{
             position: "relative",

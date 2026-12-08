@@ -3,6 +3,7 @@ import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
 import { GlassSwitchDrag, isGlassActivateKey } from "@gpuix/native/glass"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
 
@@ -48,20 +49,23 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
     },
     ref
   ): ReactElement {
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
     const [uncontrolledChecked, setUncontrolledChecked] = useState(defaultChecked)
     const [pressed, setPressed] = useState(false)
     const [drag] = useState(() => new GlassSwitchDrag())
-    const [dragLeft, setDragLeft] = useState<number | undefined>()
+    const [dragState, setDragState] = useState<{ left: number; overshoot: number } | undefined>()
     useLayoutEffect(() => {
       if (!disabled) return
       drag.cancel()
       setPressed(false)
-      setDragLeft(undefined)
+      setDragState(undefined)
     }, [disabled, drag])
     const isChecked =
       controlledChecked !== undefined ? controlledChecked : uncontrolledChecked
     const metrics = SWITCH_METRICS[size]
+    const minLeft = metrics.pad
+    const maxLeft = metrics.width - metrics.knobWidth - metrics.pad
+    const travelSpan = Math.max(1, maxLeft - minLeft)
 
     const commit = useCallback((next: boolean) => {
       if (disabled || next === isChecked) return
@@ -87,10 +91,15 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
       [disabled, toggle]
     )
 
-    const settledLeft = isChecked
-      ? metrics.width - metrics.knobWidth - metrics.pad
-      : metrics.pad
-    const thumbLeft = !disabled && dragLeft !== undefined ? dragLeft : settledLeft
+    const settledLeft = isChecked ? maxLeft : minLeft
+    const isDragging = !disabled && dragState !== undefined
+    const thumbLeft = isDragging ? dragState.left : settledLeft
+    const visualLeft = thumbLeft + (isDragging && !reducedMotion ? dragState.overshoot : 0)
+    const trackFraction = isDragging
+      ? Math.max(0, Math.min(1, (thumbLeft - minLeft) / travelSpan))
+      : isChecked
+        ? 1
+        : 0
 
     return (
       <div
@@ -113,16 +122,18 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
         // arrives after the pointer leaves the switch.
         onMouseMove={(event: EventPayload) => {
           if (disabled || typeof event.x !== "number") return
-          setDragLeft(drag.move(event.x, metrics.pad, metrics.width - metrics.knobWidth - metrics.pad))
+          const nextLeft = drag.move(event.x, minLeft, maxLeft)
+          if (nextLeft === undefined) return
+          setDragState({ left: nextLeft, overshoot: drag.getOvershoot() })
         }}
         onMouseUp={(event: EventPayload) => {
           if (event.button !== 0) return
           if (!disabled && typeof event.x === "number") {
-            drag.move(event.x, metrics.pad, metrics.width - metrics.knobWidth - metrics.pad)
+            drag.move(event.x, minLeft, maxLeft)
           }
-          const position = drag.end()
+          const position = drag.end({ min: minLeft, max: maxLeft })
           setPressed(false)
-          setDragLeft(undefined)
+          setDragState(undefined)
           if (position !== undefined) commit(position > (metrics.width - metrics.knobWidth) / 2)
         }}
         style={{
@@ -133,31 +144,75 @@ export const GlassSwitch = forwardRef<PublicInstance, GlassSwitchProps>(
           width: metrics.width,
           height: metrics.height,
           borderRadius: GLASS_RADII.pill,
-          backgroundColor: isChecked ? accentColor : surface.trackColor,
+          backgroundColor: surface.trackColor,
           cursor: disabled ? "default" : "pointer",
           opacity: disabled ? 0.5 : 1,
           userSelect: "none",
           ...style,
         }}
       >
+        <motion.div
+          initial={false}
+          animate={{ opacity: trackFraction }}
+          transition={{ duration: isDragging || reducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            borderRadius: GLASS_RADII.pill,
+            backgroundColor: accentColor,
+            pointerEvents: "none",
+          }}
+        />
         <div
           style={{
             position: "absolute",
-            left: thumbLeft,
+            left: visualLeft,
             top: metrics.pad,
             width: metrics.knobWidth,
             height: metrics.knobHeight,
             pointerEvents: "none",
           }}
         >
-          {/* Not interactive: a hitbox on the knob would hide the press from the
-              switch underneath. The switch drives `pressed` instead. */}
+          {/* Pass 1: Crisp solid resting white pill that cross-dissolves seamlessly to 0 when lifted. */}
+          <GlassLayer
+            reducedTransparency
+            openOpacity={0}
+            surfaceColor="#ffffff"
+            borderWidth={0}
+            outlineWidth={0}
+            shadowOpacity={0.04}
+            shadowSoftness={10}
+            shadowOffset={4}
+            motionPosition={{ x: visualLeft, y: metrics.pad }}
+            motionMode={isDragging ? "drag" : "slide"}
+            pressed={pressed}
+            disabled={disabled}
+            interactive={false}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: GLASS_RADII.thumb,
+              pointerEvents: "none",
+            }}
+          />
+          {/* Pass 3: Clear magnifying glass lens paired 1:1 on the same 120Hz spring. */}
           <GlassLayer
             defaults={{ ...GLASS_OPTICS_PRESETS.knob, shadowOpacity: 0.16 }}
             variant="lens"
             bendMode="bezel"
-            motionPosition={{ x: thumbLeft, y: metrics.pad }}
+            tintColor="#ffffff"
+            restFrost={0}
+            restOpacity={0}
+            motionPosition={{ x: visualLeft, y: metrics.pad }}
+            motionMode={isDragging ? "drag" : "slide"}
             pressed={pressed}
+            cursorLight
             disabled={disabled}
             interactive={false}
             style={{

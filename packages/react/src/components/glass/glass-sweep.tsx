@@ -32,7 +32,8 @@ export type {
   GlassSweepFrom,
   GlassSweepOptions,
   GlassSweepState,
-}
+  GlassSweepStyle,
+} from "@gpuix/native/glass"
 
 export function GlassSweepHost(): ReactElement | null {
   const { reducedMotion } = useGlassTheme()
@@ -63,6 +64,63 @@ export function GlassSweepHost(): ReactElement | null {
   const highlight = state.colors[2] ?? "#5aa9ff"
 
   if (state.phase === "sweep") {
+    if (state.style === "wave") {
+      return (
+        <anchored
+          fill="window"
+          deferred
+          priority={6}
+          occlude={false}
+          style={{
+            pointerEvents: "none",
+            backgroundColor: "transparent",
+          }}
+        >
+          <div
+            style={{
+              position: "relative",
+              width: "100%",
+              height: "100%",
+              pointerEvents: "none",
+            }}
+          >
+            <GlassLayer
+              defaults={GLASS_OPTICS_PRESETS.sweep}
+              variant="clear"
+              material="clear"
+              bendMode="wave"
+              refract={state.refract}
+              dispersion={0.44}
+              blur={0}
+              blurMix={0}
+              frost={0}
+              tintColor={primary}
+              tintAlpha={0.1}
+              borderColor={highlight}
+              shadowFlush
+              sweep={{
+                style: "wave",
+                from: state.from,
+                durationMs: state.duration,
+                atX: state.at?.x,
+                atY: state.at?.y,
+                bandWidth: Math.min(state.bandWidth, 220),
+                colors: state.colors,
+              }}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: "100%",
+                height: "100%",
+                pointerEvents: "none",
+              }}
+            />
+          </div>
+        </anchored>
+      )
+    }
+
     return (
       <anchored
         fill="window"
@@ -100,6 +158,7 @@ export function GlassSweepHost(): ReactElement | null {
             borderColor={highlight}
             shadowFlush
             sweep={{
+              style: "orb",
               from: state.from,
               durationMs: state.duration,
               atX: state.at?.x,
@@ -110,8 +169,8 @@ export function GlassSweepHost(): ReactElement | null {
               position: "absolute",
               left: 0,
               top: 0,
-              width: vw,
-              height: vh,
+              width: "100%",
+              height: "100%",
               pointerEvents: "none",
             }}
           />
@@ -120,7 +179,72 @@ export function GlassSweepHost(): ReactElement | null {
     )
   }
 
-  // Gather / pull phase: compact optical orb/strip right at the origin (< 0.2ms GPU cost).
+  if (state.style === "wave") {
+    const leanStrength = state.phase === "gather" ? 0.85 : Math.max(0.05, state.pullProgress)
+    let originX = state.at?.x ?? vw * 0.5
+    let originY = state.at?.y ?? vh * 0.5
+    if (!state.at) {
+      if (state.from === "top") {
+        originX = vw * 0.5
+        originY = 0
+      } else if (state.from === "bottom") {
+        originX = vw * 0.5
+        originY = vh
+      } else if (state.from === "left") {
+        originX = 0
+        originY = vh * 0.5
+      } else if (state.from === "right") {
+        originX = vw
+        originY = vh * 0.5
+      }
+    }
+    return (
+      <anchored
+        fill="window"
+        deferred
+        priority={6}
+        occlude={false}
+        style={{
+          pointerEvents: "none",
+          backgroundColor: "transparent",
+        }}
+      >
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            pointerEvents: "none",
+          }}
+        >
+          <GlassLayer
+            variant="clear"
+            material="clear"
+            bendMode="gather"
+            tintColor={primary}
+            tintAlpha={0}
+            shadowFlush
+            gather={{
+              kind: "lean",
+              atX: originX,
+              atY: originY,
+              strength: leanStrength,
+            }}
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: "100%",
+              height: "100%",
+              pointerEvents: "none",
+            }}
+          />
+        </div>
+      </anchored>
+    )
+  }
+
+  // Sleek orb gather phase (matches original demo)
   const pull = state.pullProgress
   const alpha = state.phase === "gather" ? 0.26 : Math.max(0.1, pull * 0.24)
   let left = 0

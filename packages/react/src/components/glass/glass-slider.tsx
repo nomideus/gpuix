@@ -3,6 +3,7 @@ import type { ReactElement } from "react"
 import type { EventPayload } from "@gpuix/native"
 import { clampGlassSliderValue as clampAndStep, glassSliderKeyValue } from "@gpuix/native/glass"
 import type { KeyEvent, PublicInstance, StyleDesc } from "../../types/host.js"
+import { motion } from "../index.js"
 import { GlassLayer } from "./glass-layer.js"
 import { GLASS_OPTICS_PRESETS, GLASS_RADII, useGlassTheme } from "./tokens.js"
 
@@ -44,18 +45,20 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
     },
     ref
   ): ReactElement {
-    const { surface } = useGlassTheme()
+    const { surface, reducedMotion } = useGlassTheme()
     const [uncontrolledValue, setUncontrolledValue] = useState(() =>
       clampAndStep(defaultValue, min, max, step)
     )
     const [dragging, setDragging] = useState(false)
     const draggingRef = useRef(false)
+    const grabOffsetRef = useRef(0)
     const [trackLayout, setTrackLayout] = useState<{ x: number; width: number } | null>(null)
     // Disabling ends the drag, like GlassSwitch: re-enabling before release must
     // not resume a press that started before.
     useLayoutEffect(() => {
       if (!disabled) return
       draggingRef.current = false
+      grabOffsetRef.current = 0
       setDragging(false)
     }, [disabled])
 
@@ -82,13 +85,13 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
     )
 
     const updateFromClientX = useCallback(
-      (clientX: number) => {
+      (clientX: number, grabOffset = 0) => {
         const width =
           trackLayout?.width ??
           (typeof style?.width === "number" && style.width > 0 ? style.width : 200)
         const originX = trackLayout?.x ?? 0
         const usable = Math.max(1, width - THUMB_WIDTH)
-        const localX = clientX - originX - THUMB_WIDTH * 0.5
+        const localX = clientX - grabOffset - originX - THUMB_WIDTH * 0.5
         const t = Math.min(1, Math.max(0, localX / usable))
         commitValue(min + t * span)
       },
@@ -107,23 +110,39 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
       }
     }, [])
 
+    const styleWidth = typeof style?.width === "number" && style.width > 0 ? style.width : undefined
+    const knownWidth = trackLayout?.width ?? styleWidth ?? 200
+    // Before the first layout the 200px guess is only a placeholder. Springing from it
+    // would fly the thumb across a wider track once the real width arrives.
+    const widthMeasured = trackLayout !== null || styleWidth !== undefined
+    const thumbLeft = Math.max(0, (knownWidth - THUMB_WIDTH) * ratio)
+    const fillWidthPx =
+      ratio <= 0 ? 0 : ratio >= 1 ? knownWidth : thumbLeft + THUMB_WIDTH * 0.5
+
     const handleMouseDown = useCallback(
       (event: EventPayload) => {
         if (disabled || event.button !== 0) return
         draggingRef.current = true
         setDragging(true)
         if (typeof event.x === "number") {
-          updateFromClientX(event.x)
+          const originX = trackLayout?.x ?? 0
+          const absThumbLeft = originX + thumbLeft
+          if (event.x >= absThumbLeft - 8 && event.x <= absThumbLeft + THUMB_WIDTH + 8) {
+            grabOffsetRef.current = event.x - (absThumbLeft + THUMB_WIDTH * 0.5)
+          } else {
+            grabOffsetRef.current = 0
+            updateFromClientX(event.x, 0)
+          }
         }
       },
-      [disabled, updateFromClientX]
+      [disabled, thumbLeft, trackLayout?.x, updateFromClientX]
     )
 
     const handleMouseMove = useCallback(
       (event: EventPayload) => {
         if (disabled || !draggingRef.current) return
         if (typeof event.x === "number") {
-          updateFromClientX(event.x)
+          updateFromClientX(event.x, grabOffsetRef.current)
         }
       },
       [disabled, updateFromClientX]
@@ -133,6 +152,7 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
       if (event.button !== 0) return
       if (draggingRef.current) {
         draggingRef.current = false
+        grabOffsetRef.current = 0
         setDragging(false)
       }
     }, [])
@@ -140,19 +160,19 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
     const handleKeyDown = useCallback(
       (event: KeyEvent) => {
         if (disabled) return
+        if (event.key === "pageup" || event.key === "PageUp") {
+          commitValue(currentValue + Math.max(step, span / 10))
+          return
+        }
+        if (event.key === "pagedown" || event.key === "PageDown") {
+          commitValue(currentValue - Math.max(step, span / 10))
+          return
+        }
         const next = glassSliderKeyValue(event.key, currentValue, min, max, step)
         if (next !== undefined) commitValue(next)
       },
-      [commitValue, currentValue, disabled, max, min, step]
+      [commitValue, currentValue, disabled, max, min, span, step]
     )
-
-    const styleWidth = typeof style?.width === "number" && style.width > 0 ? style.width : undefined
-    const knownWidth = trackLayout?.width ?? styleWidth ?? 200
-    // Before the first layout the 200px guess is only a placeholder. Springing from it
-    // would fly the thumb across a wider track once the real width arrives.
-    const widthMeasured = trackLayout !== null || styleWidth !== undefined
-    const thumbLeft = Math.max(0, (knownWidth - THUMB_WIDTH) * ratio)
-    const fillPct = `${(ratio * 100).toFixed(2)}%` as `${number}%`
 
     return (
       <div
@@ -178,7 +198,7 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
           alignItems: "center",
           width: 220,
           height: 32,
-          cursor: disabled ? "default" : "pointer",
+          cursor: disabled ? "default" : dragging ? "grabbing" : "grab",
           opacity: disabled ? 0.5 : 1,
           userSelect: "none",
           ...style,
@@ -195,12 +215,18 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
             pointerEvents: "none",
           }}
         >
-          <div
+          <motion.div
+            initial={false}
+            animate={{ width: fillWidthPx }}
+            transition={{
+              duration: dragging || reducedMotion || !widthMeasured ? 0 : 0.24,
+              ease: [0.22, 1, 0.36, 1],
+            }}
             style={{
-              width: fillPct,
               height: "100%",
               borderRadius: GLASS_RADII.pill,
               backgroundColor: accentColor,
+              pointerEvents: "none",
             }}
           />
         </div>
@@ -214,14 +240,45 @@ export const GlassRangeSlider = forwardRef<PublicInstance, GlassRangeSliderProps
             pointerEvents: "none",
           }}
         >
-          {/* Not interactive: a hitbox on the thumb would hide the press from the
-              slider underneath. The slider drives `pressed` instead. */}
+          {/* Pass 1: Crisp solid white pill at rest fading cleanly to 0 when lifted. */}
+          <GlassLayer
+            reducedTransparency
+            openOpacity={0}
+            surfaceColor="#ffffff"
+            borderWidth={0}
+            outlineWidth={0}
+            shadowOpacity={0.04}
+            shadowSoftness={10}
+            shadowOffset={4}
+            motionPosition={widthMeasured ? { x: thumbLeft, y: 4 } : undefined}
+            motionMode={dragging ? "drag" : "slide"}
+            pressed={dragging}
+            disabled={disabled}
+            interactive={false}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: GLASS_RADII.thumb,
+              pointerEvents: "none",
+            }}
+          />
+          {/* Pass 3: Clear magnifying lens expanding on press/drag at 120Hz. */}
           <GlassLayer
             defaults={GLASS_OPTICS_PRESETS.thumb}
             variant="lens"
             bendMode="bezel"
+            tintColor="#ffffff"
+            restFrost={0}
+            restOpacity={0}
+            pressScale={0.58}
+            travelScale={{ x: 0.58, y: 0.58 }}
             motionPosition={widthMeasured ? { x: thumbLeft, y: 4 } : undefined}
+            motionMode={dragging ? "drag" : "slide"}
             pressed={dragging}
+            cursorLight
             disabled={disabled}
             interactive={false}
             style={{

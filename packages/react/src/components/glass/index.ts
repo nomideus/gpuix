@@ -284,4 +284,41 @@ export type {
   GlassSweepFrom,
   GlassSweepOptions,
   GlassSweepState,
+  GlassSweepStyle,
 } from "./glass-sweep.js"
+
+export {
+  GLASS_REVEAL,
+  GlassReveal,
+  GlassSwap,
+} from "./glass-swap.js"
+export type { GlassRevealProps, GlassSwapProps } from "./glass-swap.js"
+
+export {
+  GATHER,
+  GlassGatherHost,
+  cancelGlassGather,
+  gatherPage,
+  leanPage,
+  releaseGlassGather,
+} from "./glass-gather.js"
+export type {
+  GlassGatherOptions,
+  GlassGatherState,
+  GlassLeanOptions,
+} from "./glass-gather.js"
+
+export { DATE_REEL, GlassDateReel } from "./glass-date-reel.js"
+export type { GlassDateReelMode, GlassDateReelProps } from "./glass-date-reel.js"
+export {
+  createDateReelController,
+  projectDateReelRows,
+} from "@gpuix/native/glass"
+export type {
+  DateReelColumnSnapshot,
+  DateReelColumnSpec,
+  DateReelColumnType,
+  DateReelController,
+  DateReelParts,
+  DateReelProjectedRow,
+} from "@gpuix/native/glass"

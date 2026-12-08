@@ -19,6 +19,7 @@ import type { GlassProps, KeyEvent, Props, PublicInstance, StyleDesc } from "../
 import type { FloatingAlign, FloatingSide } from "../floating.js"
 import { renderSlot, setRefs } from "../floating.js"
 import { buttonProps } from "../button.js"
+import { motion } from "../index.js"
 import { GlassButton } from "./glass-button.js"
 import {
   GlassPopupAnchor,
@@ -26,7 +27,7 @@ import {
   useGlassPopup,
 } from "./glass-popup.js"
 import type { GlassPopup, GlassPopupFrom, GlassPopupOver } from "./glass-popup.js"
-import { GLASS_RADII, useGlassTheme } from "./tokens.js"
+import { GLASS_RADII, glassDurationMs, useGlassTheme } from "./tokens.js"
 import type { GlassTempo } from "./tokens.js"
 
 interface GlassDropdownMenuContextValue {
@@ -205,8 +206,9 @@ export const GlassDropdownMenuTrigger = forwardRef<
   }
 
   if (asChild) {
-    const triggerProps: Props = {
+    const triggerProps = {
       ...props,
+      cohesionGroup: popup.cohesionGroup,
       "aria-expanded": popup.open,
       onMouseDown: handleMouseDown,
       ...buttonProps({
@@ -215,7 +217,7 @@ export const GlassDropdownMenuTrigger = forwardRef<
         onKeyUp: handleKeyUp,
         onClick: handleClick,
       }),
-    }
+    } as Props
     return renderSlot({ asChild: true, children, props: triggerProps, ref, defaultTabIndex: 0 })
   }
 
@@ -252,7 +254,7 @@ export const GlassDropdownMenuContent = forwardRef<
   GlassDropdownMenuContentProps
 >(function GlassDropdownMenuContent(
   {
-    side = "bottom",
+    side,
     align = "center",
     sideOffset,
     tint,
@@ -349,8 +351,9 @@ export const GlassDropdownMenuItem = forwardRef<
 ): ReactElement {
   const { popup, activeId, setActiveId, registerItem } =
     useDropdownMenu("GlassDropdownMenuItem")
-  const { surface, appearance } = useGlassTheme()
+  const { surface, appearance, reducedMotion } = useGlassTheme()
   const [itemId] = useState(() => ++dropdownItemSeq)
+  const highlightSec = reducedMotion ? 0 : glassDurationMs(140, 90, popup.tempo) / 1000
 
   const handleSelect = useCallback(() => {
     if (disabled) return
@@ -403,6 +406,7 @@ export const GlassDropdownMenuItem = forwardRef<
         handleSelect()
       }}
       style={{
+        position: "relative",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
@@ -412,13 +416,28 @@ export const GlassDropdownMenuItem = forwardRef<
         paddingLeft: 10,
         paddingRight: 10,
         borderRadius: 12,
-        backgroundColor: highlighted ? hoverBg : "transparent",
+        backgroundColor: "transparent",
         opacity: disabled ? 0.45 : 1,
         cursor: disabled ? "default" : "pointer",
         userSelect: "none",
         ...style,
       }}
     >
+      <motion.div
+        initial={false}
+        animate={{ opacity: highlighted ? 1 : 0 }}
+        transition={{ duration: highlightSec, ease: "easeOut" }}
+        style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          borderRadius: 12,
+          backgroundColor: hoverBg,
+          pointerEvents: "none",
+        }}
+      />
       {typeof children === "string" || typeof children === "number" ? (
         <text style={{ color: textColor, fontSize: 13, fontWeight: "500" }}>
           {String(children)}

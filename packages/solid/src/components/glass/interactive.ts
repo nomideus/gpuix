@@ -18,9 +18,14 @@ import {
 } from "solid-js"
 import type { EventPayload } from "@gpuix/native"
 import {
+  DATE_REEL,
   GlassSlideDrag,
+  composeDateReelValue,
   createAccordionController,
+  createDateReelController,
+  glassDurationMs,
   isGlassActivateKey,
+  parseDateReelValue,
   rankGlassSearchItems,
   setGlassSweepPull,
   sweepFrom,
@@ -29,12 +34,23 @@ import {
 } from "@gpuix/native/glass"
 import type {
   AccordionController,
+  DateReelColumnSnapshot,
+  DateReelColumnType,
+  GlassDateReelMode,
   GlassSearchItem,
   GlassSearchLayer,
   GlassSweepFrom,
+  GlassSweepStyle,
   GlassTempo,
 } from "@gpuix/native/glass"
-import type { GlassDroplet, GlassProps, HostProps, KeyEvent, StyleDesc } from "@gpuix/native/host"
+import type {
+  GlassDroplet,
+  GlassMaterial,
+  GlassProps,
+  HostProps,
+  KeyEvent,
+  StyleDesc,
+} from "@gpuix/native/host"
 import type { HostElement } from "../../host.js"
 import { useGpuixRequired } from "../../root.js"
 import { jsx } from "../../jsx-runtime.js"
@@ -47,6 +63,7 @@ import {
   GLASS_RADII,
   GlassButton,
   GlassLayer,
+  GlassSwap,
   type GlassButtonProps,
   type GlassLayerProps,
   layoutRect,
@@ -64,6 +81,7 @@ export type { AccordionController, GlassSearchItem, GlassSearchLayer }
 export type GlassActionState = "idle" | "pending" | "success" | "error"
 
 export interface GlassActionSweep {
+  style?: GlassSweepStyle
   from?: GlassSweepFrom
   colors?: string[] | null
   change?: () => unknown
@@ -82,14 +100,14 @@ export interface GlassActionButtonProps
   size?: "sm" | "md" | "lg"
   tint?: number
   accentColor?: string
-  sweep?: GlassActionSweep
+  sweep?: boolean | GlassActionSweep
   children?: JSX.Element
 }
 
 const ACTION_METRICS = {
-  sm: { height: 32, px: 14, fontSize: 13, dropletRadius: 14 },
-  md: { height: 40, px: 18, fontSize: 14, dropletRadius: 17 },
-  lg: { height: 48, px: 22, fontSize: 15, dropletRadius: 21 },
+  sm: { height: 32, px: 14, fontSize: 13, dropletRadius: 16 },
+  md: { height: 40, px: 18, fontSize: 14, dropletRadius: 20 },
+  lg: { height: 48, px: 22, fontSize: 15, dropletRadius: 24 },
 } as const
 
 export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
@@ -113,6 +131,9 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
     "children",
     "ref",
     "onClick",
+    "onMouseDown",
+    "onMouseUp",
+    "onMouseLeave",
     "onKeyDown",
     "onKeyUp",
     "onLayout",
@@ -121,8 +142,17 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   ])
   const theme = useGlassTheme()
   const [state, setState] = createSignal<GlassActionState>("idle")
+  const [touched, setTouched] = createSignal(false)
+  const [pressingIdle, setPressingIdle] = createSignal(false)
+  const [pendingPhase, setPendingPhase] = createSignal(0)
   const [successCount, setSuccessCount] = createSignal(0)
-  const [width, setWidth] = createSignal(160)
+  const initialEst = () => {
+    const m = ACTION_METRICS[local.size ?? "md"]
+    return typeof local.children === "string" || typeof local.children === "number"
+      ? Math.max(88, Math.ceil(String(local.children).length * m.fontSize * 0.56) + m.px * 2)
+      : 120
+  }
+  const [width, setWidth] = createSignal(initialEst())
   const [bounds, setBounds] = createSignal<{ x: number; y: number; width: number; height: number }>()
   let resetTimer: ReturnType<typeof setTimeout> | undefined
   let pending = false
@@ -131,6 +161,19 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
   onCleanup(() => {
     alive = false
     if (resetTimer !== undefined) clearTimeout(resetTimer)
+  })
+
+  createEffect(() => {
+    if (local.disabled || state() !== "idle") setPressingIdle(false)
+  })
+
+  createEffect(() => {
+    if (state() !== "pending" || theme.reducedMotion) {
+      setPendingPhase(0)
+      return
+    }
+    const timer = setInterval(() => setPendingPhase((p) => (p + 1) % 3), 180)
+    onCleanup(() => clearInterval(timer))
   })
 
   let prevResetKey = local.resetKey
@@ -144,19 +187,22 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
         clearTimeout(resetTimer)
         resetTimer = undefined
       }
+      setPressingIdle(false)
       setState("idle")
     }
   })
 
   const runAction = (event: EventPayload) => {
     local.onClick?.(event)
-    if (local.disabled || pending) return
+    if (local.disabled || pending || state() === "success") return
     if (resetTimer !== undefined) {
       clearTimeout(resetTimer)
       resetTimer = undefined
     }
     const myRun = ++runId
     pending = true
+    setPressingIdle(false)
+    setTouched(true)
     let outcome: unknown
     try {
       outcome = local.onAction()
@@ -178,18 +224,20 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
         }, after)
       }
     }
+    const sweepCfg = local.sweep === true ? {} : local.sweep || undefined
     if (outcome && typeof (outcome as Promise<unknown>).then === "function") {
       setState("pending")
       const work = outcome as Promise<unknown>
-      if (local.sweep) {
+      if (sweepCfg) {
         const b = bounds()
         sweepPage({
           ...(b
-            ? sweepFrom(b, local.sweep.from ?? "center")
-            : { from: local.sweep.from ?? "center" }),
-          colors: local.sweep.colors,
+            ? sweepFrom(b, sweepCfg.from ?? "center")
+            : { from: sweepCfg.from ?? "center" }),
+          style: sweepCfg.style,
+          colors: sweepCfg.colors,
           work,
-          change: local.sweep.change ?? (() => {}),
+          change: sweepCfg.change ?? (() => {}),
           reducedMotion: theme.reducedMotion,
         })
       }
@@ -201,11 +249,23 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
       })
       return
     }
+    if (sweepCfg) {
+      const b = bounds()
+      sweepPage({
+        ...(b ? sweepFrom(b, sweepCfg.from ?? "center") : { from: sweepCfg.from ?? "center" }),
+        style: sweepCfg.style,
+        colors: sweepCfg.colors,
+        work: Promise.resolve(outcome),
+        change: sweepCfg.change ?? (() => {}),
+        reducedMotion: theme.reducedMotion,
+      })
+    }
     settleSuccess()
   }
 
   const metrics = () => ACTION_METRICS[local.size ?? "md"]
   const merged = () => state() === "pending" || state() === "success"
+  const arrowTucked = () => merged() || pressingIdle()
   const mat = () => local.material ?? "clear"
   const accent = () => local.accentColor ?? "#0a84ff"
   const textColor = () => (mat() === "tinted" ? "#ffffff" : theme.surface.textColor)
@@ -234,14 +294,31 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
     }
   }
 
+  const activeLabel = () => {
+    const s = state()
+    return s === "pending"
+      ? (local.pendingLabel ?? "Working...")
+      : s === "success"
+        ? (local.successLabel ?? "Done")
+        : s === "error"
+          ? (local.errorLabel ?? "Try again")
+          : local.children
+  }
+
+  const durLabel = () => (theme.reducedMotion ? 0 : 0.22)
+  const durSlide = () => (theme.reducedMotion ? 0 : 0.28)
+  const easeCurve: [number, number, number, number] = [0.22, 1, 0.36, 1]
+
   return jsx("div", {
     style: {
       position: "relative",
       display: "flex",
       flexDirection: "row",
       alignItems: "center",
+      alignSelf: "flex-start",
     },
     get children() {
+      const gap = 8
       return [
         createComponent(
           GlassLayer,
@@ -259,23 +336,34 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
               return rest.surfaceColor ?? (mat() === "tinted" ? accent() : undefined)
             },
             get optics() { return local.optics },
-            animateBounds: true,
+            get animateBounds() { return !theme.reducedMotion },
             get pulse() { return successCount() },
+            pulseHold: 0.45,
             get droplets(): GlassDroplet[] | undefined {
               if (merged()) return undefined
               const r = metrics().dropletRadius
-              return [{ x: width() * 0.5 + r + 8, y: 0, radius: r, softness: 36 }]
+              return [{ x: width() * 0.5 + r + gap, y: 0, radius: r, softness: 32 }]
             },
             get interactive() { return !local.disabled && state() !== "pending" },
             get disabled() { return Boolean(local.disabled) },
             get role() { return local.role ?? "button" },
             get tabIndex() {
-              // Pending keeps the tab stop, as React does: focus must not fall off a
-              // button the user just activated.
               return local.disabled ? -1 : (local.tabIndex ?? 0)
             },
             get "aria-disabled"() { return Boolean(local.disabled || state() === "pending") || undefined },
             onLayout: handleLayout,
+            onMouseDown(e: EventPayload) {
+              local.onMouseDown?.(e)
+              if (!local.disabled && e.button === 0 && !merged()) setPressingIdle(true)
+            },
+            onMouseUp(e: EventPayload) {
+              local.onMouseUp?.(e)
+              setPressingIdle(false)
+            },
+            onMouseLeave(e: EventPayload) {
+              local.onMouseLeave?.(e)
+              setPressingIdle(false)
+            },
             get style(): StyleDesc {
               const m = metrics()
               return {
@@ -283,51 +371,101 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: 8,
+                gap: 0,
                 height: m.height,
                 paddingLeft: m.px,
                 paddingRight: m.px,
                 borderRadius: GLASS_RADII.pill,
-                cursor: local.disabled || state() === "pending" ? "default" : "pointer",
+                cursor: local.disabled || state() === "pending" || state() === "success" ? "default" : "pointer",
                 opacity: local.disabled ? 0.52 : 1,
                 userSelect: "none",
                 ...local.style,
               }
             },
             get children() {
-              const s = state()
-              const rawLabel =
-                s === "pending"
-                  ? (local.pendingLabel ?? "Working...")
-                  : s === "success"
-                    ? (local.successLabel ?? "Done")
-                    : s === "error"
-                      ? (local.errorLabel ?? "Try again")
-                      : local.children
-              const label = textOr(rawLabel, () => ({
+              const labelNode = () => textOr(activeLabel(), () => ({
                 color: textColor(),
                 fontSize: metrics().fontSize,
                 fontWeight: "600",
               }))
-              const glyph = s === "pending" ? "◌" : s === "success" ? "✓" : s === "error" ? "!" : null
-              if (!glyph) return label
-              return [
-                label,
-                jsx("text", {
-                  get style() { return { color: textColor(), fontSize: metrics().fontSize, fontWeight: "700" } },
-                  children: glyph,
+
+              const labelSlot = createComponent(SolidShow, {
+                get when() { return state() },
+                keyed: true,
+                children: () => createComponent(motion.div, {
+                  get initial() { return touched() && !theme.reducedMotion ? { opacity: 0, top: 4 } : false },
+                  animate: { opacity: 1, top: 0 },
+                  get transition() { return { duration: theme.reducedMotion ? 0 : 0.2, ease: easeCurve } },
+                  style: {
+                    position: "relative",
+                    display: "flex",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    flexShrink: 0,
+                  },
+                  get children() { return labelNode() },
                 }),
-              ] as unknown as JSX.Element
+              })
+
+              const glyphSlot = createComponent(motion.div, {
+                initial: false,
+                get animate() {
+                  const st = state()
+                  const has = st === "pending" || st === "success" || st === "error"
+                  return { width: has ? 22 : 0, opacity: has ? 1 : 0 }
+                },
+                get transition() { return { duration: durLabel(), ease: easeCurve } },
+                style: {
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  overflow: "hidden",
+                  flexShrink: 0,
+                },
+                get children() {
+                  const st = state()
+                  if (st === "pending") {
+                    return jsx("div", {
+                      style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 2 },
+                      get children() {
+                        return [0, 1, 2].map((idx) =>
+                          jsx("div", {
+                            get style(): StyleDesc {
+                              return {
+                                width: 3,
+                                height: 3,
+                                borderRadius: GLASS_RADII.pill,
+                                backgroundColor: textColor(),
+                                opacity: pendingPhase() === idx ? 1 : 0.35,
+                              }
+                            },
+                          })
+                        ) as unknown as JSX.Element
+                      },
+                    })
+                  }
+                  if (st === "success" || st === "error") {
+                    return jsx("text", {
+                      get style() { return { color: textColor(), fontSize: metrics().fontSize, fontWeight: "700" } },
+                      children: st === "success" ? "✓" : "!",
+                    })
+                  }
+                  return null
+                },
+              })
+
+              return [labelSlot, glyphSlot] as unknown as JSX.Element
             },
           }) as GlassLayerProps
         ),
         createComponent(motion.div, {
           initial: false,
           get animate() {
-            return { width: merged() ? 0 : metrics().dropletRadius * 2 + 8 }
+            return { width: merged() ? 0 : metrics().dropletRadius * 2 + gap }
           },
           get transition() {
-            return { duration: theme.reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] }
+            return { duration: durSlide(), ease: easeCurve }
           },
           style: {
             height: 1,
@@ -339,18 +477,18 @@ export function GlassActionButton(props: GlassActionButtonProps): JSX.Element {
           initial: false,
           get animate() {
             return {
-              left: merged() ? Math.max(8, width() - metrics().dropletRadius * 2 - 4) : width() + 8,
-              opacity: merged() ? 0 : 1,
+              right: arrowTucked() ? 14 : 0,
+              opacity: arrowTucked() ? 0 : 1,
             }
           },
           get transition() {
-            return { duration: theme.reducedMotion ? 0 : 0.34, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] }
+            return { duration: theme.reducedMotion ? 0 : pressingIdle() ? 0.14 : durSlide(), ease: easeCurve }
           },
           get style(): StyleDesc {
             const mm = metrics()
             return {
               position: "absolute",
-              left: width() + 8,
+              right: 0,
               top: Math.round((mm.height - mm.dropletRadius * 2) * 0.5),
               width: mm.dropletRadius * 2,
               height: mm.dropletRadius * 2,
@@ -409,7 +547,7 @@ interface SearchHit {
 
 export function GlassSearch(props: GlassSearchProps): JSX.Element {
   const theme = useGlassTheme()
-  useGlassTempo(() => props.tempo)
+  const resolvedTempo = useGlassTempo(() => props.tempo)
   const cohesionGroup = `search-${createUniqueId()}`
   const [query, setQuery] = createSignal("")
   const [activeLayerValue, setActiveLayerValue] = createSignal<string | null>(props.defaultLayer ?? null)
@@ -511,15 +649,25 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
     setHighlightedIndex(0)
   }
 
+  const clearAfterAction = () => {
+    setQuery("")
+    props.onQueryChange?.("")
+  }
+
   const triggerHit = (hit: SearchHit) => {
     if (hit.item.disabled || !props.onAction) return
     const res = props.onAction(hit.item, hit.layer)
     if (res && typeof (res as Promise<unknown>).then === "function") {
       setPendingItemValue(hit.item.value)
       void (res as Promise<unknown>).then(
-        () => setPendingItemValue(null),
+        () => {
+          setPendingItemValue(null)
+          clearAfterAction()
+        },
         () => setPendingItemValue(null)
       )
+    } else {
+      clearAfterAction()
     }
   }
 
@@ -527,6 +675,24 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
   const hoverBg = () =>
     theme.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.08)"
   const showPopup = () => query().trim().length > 0 || (focused() && hits().length > 0)
+  const exitMs = () => (theme.reducedMotion ? 0 : glassDurationMs(120, 80, resolvedTempo()))
+  const [popupMounted, setPopupMounted] = createSignal(showPopup())
+  createEffect(() => {
+    if (showPopup()) {
+      setPopupMounted(true)
+      return
+    }
+    const ms = exitMs()
+    if (ms <= 0) {
+      setPopupMounted(false)
+      return
+    }
+    const t = setTimeout(() => setPopupMounted(false), ms)
+    onCleanup(() => clearTimeout(t))
+  })
+  const leavingPopup = () => popupMounted() && !showPopup()
+  const rowHighlightSec = () =>
+    theme.reducedMotion ? 0 : glassDurationMs(140, 90, resolvedTempo()) / 1000
   const chipButton = buttonProps({ tabIndex: 0, onClick: () => selectLayer(null) })
   const clearButton = buttonProps({
     tabIndex: 0,
@@ -604,7 +770,8 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                 cohesion: 48,
                 cohesionGroup,
                 get droplets() { return searchDroplets() },
-                animateBounds: true,
+                get tempo() { return resolvedTempo() },
+                get animateBounds() { return !theme.reducedMotion },
                 onLayout(e: EventPayload & { width?: number }) {
                   if (typeof e.width === "number") setAnchorWidth(e.width)
                 },
@@ -711,6 +878,24 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                             event.preventDefault()
                             triggerHit(chosen)
                           }
+                        } else if (
+                          (event.key === "right" || event.key === "ArrowRight") &&
+                          showPopup() &&
+                          list.length > 0
+                        ) {
+                          const top = list[highlightedIndex()] ?? list[0]
+                          if (top && top.item.label !== query()) {
+                            event.preventDefault()
+                            setQuery(top.item.label)
+                            props.onQueryChange?.(top.item.label)
+                          }
+                        } else if (
+                          (event.key === "backspace" || event.key === "Backspace") &&
+                          query().length === 0 &&
+                          activeLayerValue() !== null
+                        ) {
+                          event.preventDefault()
+                          selectLayer(null)
                         } else if (event.key === "escape") {
                           setQuery("")
                           props.onQueryChange?.("")
@@ -742,7 +927,9 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                       animate: { opacity: 1, left: 0 },
                       get transition() {
                         return {
-                          duration: theme.reducedMotion ? 0 : 0.28,
+                          duration: theme.reducedMotion
+                            ? 0
+                            : glassDurationMs(280, 180, resolvedTempo()) / 1000,
                           ease: [0.22, 1.14, 0.36, 1] as [number, number, number, number],
                         }
                       },
@@ -793,7 +980,9 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
                         animate: { opacity: 1, top: 0 },
                         get transition() {
                           return {
-                            duration: theme.reducedMotion ? 0 : 0.3,
+                            duration: theme.reducedMotion
+                              ? 0
+                              : glassDurationMs(300, 190, resolvedTempo()) / 1000,
                             ease: [0.22, 1.12, 0.36, 1] as [number, number, number, number],
                           }
                         },
@@ -836,7 +1025,7 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
           },
         }),
         createComponent(SolidShow, {
-          get when() { return showPopup() },
+          get when() { return popupMounted() },
           get children() {
             return jsx("anchored", {
               side: "bottom",
@@ -846,117 +1035,173 @@ export function GlassSearch(props: GlassSearchProps): JSX.Element {
               snapMargin: 8,
               deferred: true,
               priority: 1,
-              occlude: true,
-              style: { backgroundColor: "transparent" },
+              get occlude() { return !leavingPopup() },
+              get style(): StyleDesc {
+                return {
+                  backgroundColor: "transparent",
+                  pointerEvents: leavingPopup() ? "none" : undefined,
+                }
+              },
               get children() {
-                return createComponent(GlassLayer, {
-                  defaults: GLASS_OPTICS_PRESETS.popup,
-                  variant: "clear",
-                  material: "clear",
-                  bendMode: "radial",
-                  get tintAlpha() {
-                    const t = props.tint ?? 0.74
-                    return mat() === "clear" ? Math.min(t, 0.52) : t
+                return createComponent(motion.div, {
+                  get initial() {
+                    return theme.reducedMotion || props.arrive === false
+                      ? false
+                      : { opacity: 0, top: -4 }
                   },
-                  role: "listbox",
-                  get "aria-label"() { return props.label ?? "Search results" },
-                  cohesion: 48,
-                  cohesionGroup,
-                  cohesionMode: "transient",
-                  get morphFrom() {
-                    return theme.reducedMotion
-                      ? undefined
-                      : {
-                          mode: "stretch" as const,
-                          width: anchorWidth(),
-                          height: 40,
-                          offsetY: -(8 + 40),
-                          radius: 20,
-                          anchor: "top-start" as const,
-                        }
+                  get animate() {
+                    return leavingPopup() ? { opacity: 0, top: -6 } : { opacity: 1, top: 0 }
+                  },
+                  get transition() {
+                    return {
+                      duration: leavingPopup() ? exitMs() / 1000 : rowHighlightSec(),
+                      ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+                    }
                   },
                   get style(): StyleDesc {
                     return {
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                      padding: 8,
-                      width: anchorWidth(),
-                      maxHeight: 280,
-                      overflowY: "scroll",
-                      borderRadius: GLASS_RADII.popup,
+                      position: "relative",
+                      backgroundColor: "transparent",
+                      pointerEvents: leavingPopup() ? "none" : undefined,
                     }
                   },
                   get children() {
-                    return createComponent(SolidShow, {
-                      get when() { return hits().length > 0 },
-                      get fallback() {
-                        return jsx("div", {
-                          style: { padding: 12 },
-                          get children() {
-                            return textOr(props.empty ?? "No results", () => ({
-                              color: theme.surface.mutedTextColor,
-                              fontSize: 13,
-                            }))
-                          },
-                        })
+                    return createComponent(GlassLayer, {
+                      defaults: GLASS_OPTICS_PRESETS.popup,
+                      variant: "clear",
+                      material: "clear",
+                      bendMode: "radial",
+                      get tintAlpha() {
+                        const t = props.tint ?? 0.74
+                        return mat() === "clear" ? Math.min(t, 0.52) : t
+                      },
+                      get role() { return leavingPopup() ? undefined : "listbox" },
+                      get "aria-label"() {
+                        return leavingPopup() ? undefined : (props.label ?? "Search results")
+                      },
+                      get "aria-hidden"() { return leavingPopup() || undefined },
+                      cohesion: 48,
+                      cohesionGroup,
+                      cohesionMode: "transient",
+                      get tempo() { return resolvedTempo() },
+                      get morphFrom() {
+                        return theme.reducedMotion || props.arrive === false
+                          ? undefined
+                          : {
+                              mode: "stretch" as const,
+                              width: anchorWidth(),
+                              height: 40,
+                              offsetY: -(8 + 40),
+                              radius: 20,
+                              anchor: "top-start" as const,
+                            }
+                      },
+                      get style(): StyleDesc {
+                        return {
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          padding: 8,
+                          width: anchorWidth(),
+                          maxHeight: 280,
+                          overflowY: "scroll",
+                          borderRadius: GLASS_RADII.popup,
+                        }
                       },
                       get children() {
-                        return renderFor({
-                          get each() { return hits() },
-                          children: (hit, idx) =>
-                            jsx("div", {
-                              role: "option",
-                              get "aria-selected"() { return idx() === highlightedIndex() },
-                              get "aria-disabled"() { return hit.item.disabled || undefined },
-                              onMouseEnter: () => setHighlightedIndex(idx()),
-                              onClick: () => triggerHit(hit),
-                              get style(): StyleDesc {
-                                return {
-                                  display: "flex",
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 8,
-                                  paddingLeft: 10,
-                                  paddingRight: 10,
-                                  paddingTop: 7,
-                                  paddingBottom: 7,
-                                  borderRadius: 12,
-                                  backgroundColor: idx() === highlightedIndex() ? hoverBg() : "transparent",
-                                  opacity: hit.item.disabled ? 0.45 : 1,
-                                  cursor: hit.item.disabled ? "default" : "pointer",
-                                }
-                              },
+                        return createComponent(SolidShow, {
+                          get when() { return hits().length > 0 },
+                          get fallback() {
+                            return jsx("div", {
+                              style: { padding: 12 },
                               get children() {
-                                return [
-                                  jsx("div", {
-                                    style: { display: "flex", flexDirection: "column", gap: 2 },
-                                    get children() {
-                                      const parts: JSX.Element[] = [
-                                        jsx("text", {
-                                          get style() { return { color: theme.surface.textColor, fontSize: 13, fontWeight: "600" } },
-                                          children: hit.item.label,
-                                        }),
-                                      ]
-                                      if (hit.item.description) {
-                                        parts.push(
-                                          jsx("text", {
-                                            get style() { return { color: theme.surface.mutedTextColor, fontSize: 11 } },
-                                            children: hit.item.description,
-                                          })
-                                        )
-                                      }
-                                      return parts as unknown as JSX.Element
-                                    },
-                                  }),
-                                  jsx("text", {
-                                    get style() { return { color: theme.surface.mutedTextColor, fontSize: 11 } },
-                                    get children() { return pendingItemValue() === hit.item.value ? "◌" : hit.layer.label },
-                                  }),
-                                ] as unknown as JSX.Element
+                                return textOr(props.empty ?? "No results", () => ({
+                                  color: theme.surface.mutedTextColor,
+                                  fontSize: 13,
+                                }))
                               },
-                            }),
+                            })
+                          },
+                          get children() {
+                            return renderFor({
+                              get each() { return hits() },
+                              children: (hit, idx) =>
+                                jsx("div", {
+                                  role: "option",
+                                  get "aria-selected"() { return idx() === highlightedIndex() },
+                                  get "aria-disabled"() { return hit.item.disabled || undefined },
+                                  onMouseEnter: () => setHighlightedIndex(idx()),
+                                  onClick: () => triggerHit(hit),
+                                  get style(): StyleDesc {
+                                    return {
+                                      position: "relative",
+                                      display: "flex",
+                                      flexDirection: "row",
+                                      alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: 8,
+                                      paddingLeft: 10,
+                                      paddingRight: 10,
+                                      paddingTop: 7,
+                                      paddingBottom: 7,
+                                      borderRadius: 12,
+                                      backgroundColor: "transparent",
+                                      opacity: hit.item.disabled ? 0.45 : 1,
+                                      cursor: hit.item.disabled ? "default" : "pointer",
+                                    }
+                                  },
+                                  get children() {
+                                    return [
+                                      createComponent(motion.div, {
+                                        initial: false,
+                                        get animate() {
+                                          return { opacity: idx() === highlightedIndex() ? 1 : 0 }
+                                        },
+                                        get transition() {
+                                          return { duration: rowHighlightSec(), ease: "easeOut" as const }
+                                        },
+                                        get style(): StyleDesc {
+                                          return {
+                                            position: "absolute",
+                                            top: 0,
+                                            right: 0,
+                                            bottom: 0,
+                                            left: 0,
+                                            borderRadius: 12,
+                                            backgroundColor: hoverBg(),
+                                            pointerEvents: "none",
+                                          }
+                                        },
+                                      }),
+                                      jsx("div", {
+                                        style: { display: "flex", flexDirection: "column", gap: 2 },
+                                        get children() {
+                                          const parts: JSX.Element[] = [
+                                            jsx("text", {
+                                              get style() { return { color: theme.surface.textColor, fontSize: 13, fontWeight: "600" } },
+                                              children: hit.item.label,
+                                            }),
+                                          ]
+                                          if (hit.item.description) {
+                                            parts.push(
+                                              jsx("text", {
+                                                get style() { return { color: theme.surface.mutedTextColor, fontSize: 11 } },
+                                                children: hit.item.description,
+                                              })
+                                            )
+                                          }
+                                          return parts as unknown as JSX.Element
+                                        },
+                                      }),
+                                      jsx("text", {
+                                        get style() { return { color: theme.surface.mutedTextColor, fontSize: 11 } },
+                                        get children() { return pendingItemValue() === hit.item.value ? "◌" : hit.layer.label },
+                                      }),
+                                    ] as unknown as JSX.Element
+                                  },
+                                }),
+                            })
+                          },
                         })
                       },
                     })
@@ -1032,18 +1277,28 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
     "onMouseDown",
     "onMouseMove",
     "onMouseUp",
+    "onMouseEnter",
+    "onMouseLeave",
+    "onFocus",
+    "onBlur",
     "onKeyDown",
   ])
   const theme = useGlassTheme()
   const [state, setState] = createSignal<GlassSlideState>("idle")
   const [progress, setProgress] = createSignal(0)
-  const [trackWidth, setTrackWidth] = createSignal(280)
+  const [overshoot, setOvershoot] = createSignal(0)
+  const [trackLayout, setTrackLayout] = createSignal<{ x: number; width: number } | null>(null)
+  const [hoveredOrFocused, setHoveredOrFocused] = createSignal(false)
+  const [hintPulse, setHintPulse] = createSignal(0)
+  const [confirmPulse, setConfirmPulse] = createSignal(0)
   const drag = new GlassSlideDrag()
   let resetTimer: ReturnType<typeof setTimeout> | undefined
+  let hintTimer: ReturnType<typeof setTimeout> | undefined
   let alive = true
   onCleanup(() => {
     alive = false
     if (resetTimer !== undefined) clearTimeout(resetTimer)
+    if (hintTimer !== undefined) clearTimeout(hintTimer)
     setGlassSweepPull(0)
   })
 
@@ -1051,22 +1306,50 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
     if (local.disabled && drag.isActive()) {
       drag.cancel()
       setProgress(0)
+      setOvershoot(0)
       setGlassSweepPull(0)
       setState("idle")
     }
   })
 
+  createEffect(() => {
+    if (!local.hint || !hoveredOrFocused() || state() !== "idle" || local.disabled || theme.reducedMotion) {
+      setHintPulse(0)
+      return
+    }
+    setHintPulse(6)
+    hintTimer = setTimeout(() => {
+      if (alive) setHintPulse(0)
+    }, 240)
+    onCleanup(() => {
+      if (hintTimer !== undefined) {
+        clearTimeout(hintTimer)
+        hintTimer = undefined
+      }
+    })
+  })
+
   const metrics = () => SLIDE_METRICS[local.size ?? "md"]
+  const trackWidth = () => {
+    const sw = typeof local.style?.width === "number" && local.style.width > 0 ? local.style.width : undefined
+    return trackLayout()?.width ?? sw ?? 280
+  }
   const travelWidth = () => {
     const m = metrics()
     return Math.max(1, trackWidth() - m.thumbSize - m.pad * 2)
   }
   const threshold = () => local.threshold ?? 0.9
   const locked = () => Boolean(local.disabled) || state() === "pending" || state() === "success"
+  const thumbLeft = () => metrics().pad + progress() * travelWidth()
+  const visualThumbLeft = () =>
+    thumbLeft() +
+    (state() === "dragging" && !theme.reducedMotion ? overshoot() : 0) +
+    (state() === "idle" && !theme.reducedMotion ? hintPulse() : 0)
 
   const triggerConfirm = () => {
     if (state() === "pending" || state() === "success") return
     setGlassSweepPull(0)
+    setOvershoot(0)
     let res: unknown
     try {
       res = local.onConfirm()
@@ -1080,6 +1363,7 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
       if (!alive) return
       setProgress(1)
       setState("success")
+      setConfirmPulse((n) => n + 1)
       const after = local.resetAfter ?? 0
       if (after > 0) {
         resetTimer = setTimeout(() => {
@@ -1107,6 +1391,7 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
   const finishDrag = () => {
     if (!drag.isActive()) return
     const res = drag.end(threshold())
+    setOvershoot(0)
     if (res.confirmed) {
       triggerConfirm()
     } else {
@@ -1122,6 +1407,8 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
       ref(el: HostElement) { local.ref?.(el) },
       variant: "clear" as const,
       material: "clear" as const,
+      get pulse() { return confirmPulse() },
+      pulseHold: 0.35,
       get disabled() { return local.disabled },
       get role() { return local.role ?? "slider" },
       get "aria-label"() { return rest["aria-label"] ?? local.children },
@@ -1132,11 +1419,36 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
       get tabIndex() { return local.disabled ? -1 : (local.tabIndex ?? 0) },
       onLayout(e: EventPayload & { width?: number }) {
         local.onLayout?.(e)
-        if (typeof e.width === "number" && e.width > 0) setTrackWidth(e.width)
+        if (typeof e.x === "number" && typeof e.width === "number" && e.width > 0) {
+          setTrackLayout((prev) =>
+            prev && Math.abs(prev.x - e.x!) < 0.5 && Math.abs(prev.width - e.width!) < 0.5
+              ? prev
+              : { x: e.x!, width: e.width! }
+          )
+        }
+      },
+      onMouseEnter(e: EventPayload) {
+        local.onMouseEnter?.(e)
+        setHoveredOrFocused(true)
+      },
+      onMouseLeave(e: EventPayload) {
+        local.onMouseLeave?.(e)
+        setHoveredOrFocused(false)
+      },
+      onFocus(e: EventPayload) {
+        local.onFocus?.(e)
+        setHoveredOrFocused(true)
+      },
+      onBlur(e: EventPayload) {
+        local.onBlur?.(e)
+        setHoveredOrFocused(false)
       },
       onMouseDown(e: EventPayload) {
         local.onMouseDown?.(e)
         if (locked() || e.button !== 0 || typeof e.x !== "number") return
+        const originX = trackLayout()?.x ?? 0
+        const absThumbLeft = originX + thumbLeft()
+        if (e.x < absThumbLeft - 12 || e.x > absThumbLeft + metrics().thumbSize + 12) return
         drag.start(e.x, progress())
         setState("dragging")
       },
@@ -1146,6 +1458,7 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
         const next = drag.move(e.x, travelWidth())
         if (next === undefined) return
         setProgress(next)
+        setOvershoot(drag.getOvershoot())
         setGlassSweepPull(next)
         if (next >= 0.995) {
           drag.cancel()
@@ -1162,11 +1475,29 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
         if (locked() || event.defaultPrevented) return
         if (event.key === "right" || event.key === "ArrowRight") {
           event.preventDefault()
-          const next = Math.min(1, progress() + 0.25)
+          const next = Math.min(1, Number((progress() + 0.1).toFixed(4)))
           setProgress(next)
           setGlassSweepPull(next)
           if (next >= threshold()) triggerConfirm()
-        } else if (event.key === "left" || event.key === "ArrowLeft" || event.key === "home" || event.key === "Home") {
+        } else if (event.key === "pageup" || event.key === "PageUp") {
+          event.preventDefault()
+          const next = Math.min(1, Number((progress() + 0.25).toFixed(4)))
+          setProgress(next)
+          setGlassSweepPull(next)
+          if (next >= threshold()) triggerConfirm()
+        } else if (event.key === "left" || event.key === "ArrowLeft") {
+          event.preventDefault()
+          const next = Math.max(0, Number((progress() - 0.1).toFixed(4)))
+          setProgress(next)
+          setGlassSweepPull(next)
+          if (next === 0) setState("idle")
+        } else if (event.key === "pagedown" || event.key === "PageDown") {
+          event.preventDefault()
+          const next = Math.max(0, Number((progress() - 0.25).toFixed(4)))
+          setProgress(next)
+          setGlassSweepPull(next)
+          if (next === 0) setState("idle")
+        } else if (event.key === "home" || event.key === "Home") {
           event.preventDefault()
           setProgress(0)
           setGlassSweepPull(0)
@@ -1190,15 +1521,16 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
           width: 280,
           height: m.height,
           borderRadius: GLASS_RADII.slideTrack,
-          cursor: locked() ? "default" : "pointer",
+          cursor: locked() ? "default" : state() === "dragging" ? "grabbing" : "grab",
           opacity: local.disabled ? 0.5 : 1,
+          overflow: "hidden",
           userSelect: "none",
           ...local.style,
         }
       },
       get children() {
         const showFill = () => (local.fill ?? true) || state() === "success"
-        const thumbLeft = () => metrics().pad + progress() * travelWidth()
+        const easeCurve: [number, number, number, number] = [0.22, 1, 0.36, 1]
         const displayLabel = () => {
           const s = state()
           if (s === "pending") return local.pendingLabel ?? "Confirming..."
@@ -1210,87 +1542,204 @@ export function GlassSlideToConfirm(props: GlassSlideToConfirmProps): JSX.Elemen
           createComponent(SolidShow, {
             get when() { return showFill() },
             get children() {
-              return jsx("div", {
-                get style(): StyleDesc {
+              return createComponent(motion.div, {
+                initial: false,
+                get animate() {
                   const m = metrics()
                   const s = state()
+                  const p = progress()
+                  const fw = Math.max(m.thumbSize, visualThumbLeft() + m.thumbSize - m.pad)
+                  return {
+                    width: s === "success" ? trackWidth() - m.pad * 2 : fw,
+                    opacity: s === "success" ? 0.92 : p <= 0.02 ? 0 : Math.min(0.88, 0.16 + p * 0.72),
+                  }
+                },
+                get transition() {
+                  return {
+                    duration: state() === "dragging" || theme.reducedMotion ? 0 : 0.24,
+                    ease: easeCurve,
+                  }
+                },
+                get style(): StyleDesc {
+                  const m = metrics()
                   return {
                     position: "absolute",
                     left: m.pad,
                     top: m.pad,
-                    width: s === "success" ? trackWidth() - m.pad * 2 : Math.max(m.thumbSize, thumbLeft() + m.thumbSize - m.pad),
                     height: m.thumbSize,
                     borderRadius: GLASS_RADII.pill,
                     backgroundColor: local.fillColor ?? "#3291FF",
-                    opacity: s === "success" ? 0.92 : Math.max(0.18, progress() * 0.85),
                     pointerEvents: "none",
                   }
                 },
               })
             },
           }),
-          jsx("text", {
-            get style(): StyleDesc {
+          createComponent(motion.div, {
+            initial: false,
+            get animate() {
+              const s = state()
+              const p = progress()
               return {
-                color: state() === "success" ? "#ffffff" : theme.surface.textColor,
-                fontSize: metrics().fontSize,
-                fontWeight: "600",
+                opacity: s === "dragging" ? Math.max(0.24, 1 - p * 0.76) : 1,
+                left: s === "dragging" ? Math.round(p * 10) : 0,
               }
             },
-            get children() { return displayLabel() },
-          }),
-          createComponent(SolidShow, {
-            get when() { return state() !== "success" },
+            get transition() {
+              return {
+                duration: state() === "dragging" || theme.reducedMotion ? 0 : 0.2,
+                ease: easeCurve,
+              }
+            },
+            style: {
+              position: "relative",
+              display: "flex",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              pointerEvents: "none",
+            },
             get children() {
-              return jsx("div", {
-                get style(): StyleDesc {
-                  const m = metrics()
-                  return {
-                    position: "absolute",
-                    left: thumbLeft(),
-                    top: m.pad,
-                    width: m.thumbSize,
-                    height: m.thumbSize,
-                    pointerEvents: "none",
-                  }
-                },
-                get children() {
-                  return createComponent(GlassLayer, {
-                    defaults: GLASS_OPTICS_PRESETS.thumb,
-                    variant: "lens",
-                    bendMode: "bezel",
-                    get mirror() { return local.mirror ? 1.25 : 0.4 },
-                    get motionPosition() { return { x: thumbLeft(), y: metrics().pad } },
-                    get pressed() { return state() === "dragging" },
-                    get disabled() { return local.disabled },
-                    interactive: false,
-                    get style(): StyleDesc {
-                      const m = metrics()
-                      return {
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        width: m.thumbSize,
-                        height: m.thumbSize,
-                        borderRadius: GLASS_RADII.thumb,
-                        pointerEvents: "none",
-                      }
-                    },
-                    get children() {
-                      if (state() === "pending") {
-                        return jsx("text", {
-                          get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
-                          children: "◌",
-                        })
-                      }
-                      return local.icon ?? jsx("text", {
-                        get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
-                        children: "›",
+              return [
+                jsx("text", {
+                  get style(): StyleDesc {
+                    return {
+                      color: state() === "success" ? "#ffffff" : theme.surface.textColor,
+                      fontSize: metrics().fontSize,
+                      fontWeight: "600",
+                    }
+                  },
+                  get children() { return displayLabel() },
+                }),
+                createComponent(SolidShow, {
+                  get when() {
+                    return (
+                      (local.shimmer ?? true) &&
+                      state() === "idle" &&
+                      !local.disabled &&
+                      !theme.reducedMotion &&
+                      hoveredOrFocused()
+                    )
+                  },
+                  get children() {
+                    return createComponent(motion.div, {
+                      initial: { left: -48, opacity: 0.7 },
+                      get animate() { return { left: trackWidth() - 60, opacity: 0 } },
+                      transition: { duration: 0.75, ease: easeCurve },
+                      get style(): StyleDesc {
+                        return {
+                          position: "absolute",
+                          top: -4,
+                          width: 48,
+                          height: metrics().fontSize + 8,
+                          borderRadius: GLASS_RADII.pill,
+                          backgroundColor: "rgba(255, 255, 255, 0.22)",
+                          pointerEvents: "none",
+                        }
+                      },
+                    })
+                  },
+                }),
+              ] as unknown as JSX.Element
+            },
+          }),
+          jsx("div", {
+            get style(): StyleDesc {
+              const m = metrics()
+              return {
+                position: "absolute",
+                left: visualThumbLeft(),
+                top: m.pad,
+                width: m.thumbSize,
+                height: m.thumbSize,
+                pointerEvents: "none",
+              }
+            },
+            get children() {
+              return [
+                createComponent(motion.div, {
+                  initial: false,
+                  get animate() { return { opacity: state() === "success" ? 0 : 1 } },
+                  get transition() { return { duration: theme.reducedMotion ? 0 : 0.22, ease: easeCurve } },
+                  style: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, pointerEvents: "none" },
+                  get children() {
+                    return createComponent(GlassLayer, {
+                      reducedTransparency: true,
+                      openOpacity: 0,
+                      surfaceColor: "#ffffff",
+                      borderWidth: 0,
+                      outlineWidth: 0,
+                      shadowOpacity: 0.04,
+                      shadowSoftness: 10,
+                      shadowOffset: 4,
+                      get motionPosition() { return { x: visualThumbLeft(), y: metrics().pad } },
+                      get motionMode() { return state() === "dragging" ? "drag" : "slide" },
+                      get pressed() { return state() === "dragging" },
+                      get disabled() { return local.disabled },
+                      interactive: false,
+                      get style(): StyleDesc {
+                        const m = metrics()
+                        return {
+                          width: m.thumbSize,
+                          height: m.thumbSize,
+                          borderRadius: GLASS_RADII.thumb,
+                          pointerEvents: "none",
+                        }
+                      },
+                    })
+                  },
+                }),
+                createComponent(GlassLayer, {
+                  defaults: GLASS_OPTICS_PRESETS.thumb,
+                  variant: "lens",
+                  bendMode: "bezel",
+                  tintColor: "#ffffff",
+                  restFrost: 0,
+                  restOpacity: 0,
+                  get openOpacity() { return state() === "success" ? 0 : 1 },
+                  pressScale: 0.28,
+                  travelScale: { x: 0.24, y: 0.24 },
+                  get mirror() { return local.mirror ? 1.25 : 0.4 },
+                  get pulse() { return confirmPulse() },
+                  pulseHold: 0.28,
+                  get motionPosition() { return { x: visualThumbLeft(), y: metrics().pad } },
+                  get motionMode() { return state() === "dragging" ? "drag" : "slide" },
+                  get pressed() { return state() === "dragging" },
+                  cursorLight: true,
+                  get disabled() { return local.disabled },
+                  interactive: false,
+                  get style(): StyleDesc {
+                    const m = metrics()
+                    return {
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      width: m.thumbSize,
+                      height: m.thumbSize,
+                      borderRadius: GLASS_RADII.thumb,
+                      pointerEvents: "none",
+                    }
+                  },
+                  get children() {
+                    if (state() === "success") {
+                      return jsx("text", {
+                        get style() { return { color: "#ffffff", fontSize: metrics().fontSize, fontWeight: "700" } },
+                        children: "✓",
                       })
-                    },
-                  })
-                },
-              })
+                    }
+                    if (state() === "pending") {
+                      return jsx("text", {
+                        get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
+                        children: "◌",
+                      })
+                    }
+                    return local.icon ?? jsx("text", {
+                      get style() { return { color: theme.surface.textColor, fontSize: metrics().fontSize, fontWeight: "700" } },
+                      children: "›",
+                    })
+                  },
+                }),
+              ] as unknown as JSX.Element
             },
           }),
         ] as unknown as JSX.Element
@@ -1313,11 +1762,14 @@ interface GlassAccordionState {
   variant(): GlassAccordionVariant
   value(): string[]
   disabled(): boolean
+  bounce(): boolean
   keepMounted(): boolean
   tint(): number | undefined
   blur(): number | undefined
   optics(): GlassProps["optics"] | undefined
   tempo(): GlassTempo
+  itemOrder(): string[]
+  registerItemOrder(itemValue: string): () => void
   toggleItem(itemValue: string): void
   openAdjacent(currentValue: string, delta: -1 | 1): void
   registerItem(record: AccordionItemRecord): () => void
@@ -1366,6 +1818,7 @@ export function GlassAccordion(props: GlassAccordionProps): JSX.Element {
   const renderer = useGpuixRequired()
   const resolvedTempo = useGlassTempo(() => props.tempo)
   const items: AccordionItemRecord[] = []
+  const [itemOrder, setItemOrder] = createSignal<string[]>([])
   const [ctrlVal, setCtrlVal] = createSignal<string[]>(
     props.controller?.getValue() ?? props.defaultValue ?? []
   )
@@ -1395,11 +1848,19 @@ export function GlassAccordion(props: GlassAccordionProps): JSX.Element {
     variant: () => props.variant ?? "pills",
     value,
     disabled: () => props.disabled ?? false,
+    bounce: () => props.bounce ?? true,
     keepMounted: () => props.keepMounted ?? false,
     tint: () => props.tint,
     blur: () => props.blur,
     optics: () => props.optics,
     tempo: resolvedTempo,
+    itemOrder,
+    registerItemOrder(itemValue: string) {
+      setItemOrder((prev) => (prev.includes(itemValue) ? prev : [...prev, itemValue]))
+      return () => {
+        setItemOrder((prev) => prev.filter((v) => v !== itemValue))
+      }
+    },
     toggleItem(itemValue) {
       if (state.disabled()) return
       commit(
@@ -1447,7 +1908,8 @@ export function GlassAccordion(props: GlassAccordionProps): JSX.Element {
           return {
             display: "flex",
             flexDirection: "column",
-            gap: state.variant() === "pills" ? 12 : 4,
+            alignItems: state.variant() === "pills" ? "flex-start" : "stretch",
+            gap: state.variant() === "pills" ? 12 : 2,
             ...props.style,
           }
         },
@@ -1467,7 +1929,8 @@ export function GlassAccordionList(props: HostProps & { children?: JSX.Element }
         return {
           display: "flex",
           flexDirection: "column",
-          gap: acc.variant() === "pills" ? 12 : 4,
+          alignItems: acc.variant() === "pills" ? "flex-start" : "stretch",
+          gap: acc.variant() === "pills" ? 12 : 2,
           ...local.style,
         }
       },
@@ -1479,8 +1942,19 @@ export function GlassAccordionList(props: HostProps & { children?: JSX.Element }
 export function GlassAccordionItem(props: HostProps & { value: string; disabled?: boolean; children?: JSX.Element; ref?: Ref }): JSX.Element {
   const [local, rest] = splitProps(props, ["value", "disabled", "style", "children"])
   const acc = accordionContext("GlassAccordionItem")
+  const theme = useGlassTheme()
+  onCleanup(acc.registerItemOrder(local.value))
   const isOpen = () => acc.value().includes(local.value)
   const disabled = () => acc.disabled() || Boolean(local.disabled)
+  const [togglePulse, setTogglePulse] = createSignal(0)
+  let prevOpen = isOpen()
+  createEffect(() => {
+    const open = isOpen()
+    if (open !== prevOpen) {
+      prevOpen = open
+      setTogglePulse((n) => n + 1)
+    }
+  })
 
   return createComponent(GlassAccordionItemContext.Provider, {
     value: { value: local.value, isOpen, disabled },
@@ -1494,14 +1968,40 @@ export function GlassAccordionItem(props: HostProps & { value: string; disabled?
           get tintAlpha() { return acc.tint() },
           get blur() { return acc.blur() },
           get optics() { return acc.optics() },
-          animateBounds: true,
+          get tempo() { return acc.tempo() },
+          get pulse() { return acc.bounce() ? togglePulse() : 0 },
+          get animateBounds() { return !theme.reducedMotion },
           get disabled() { return disabled() },
           get style(): StyleDesc {
             const tiles = acc.variant() === "tiles"
+            const r = tiles ? GLASS_RADII.accordionTile : GLASS_RADII.accordionPill
+            let tl: number = r
+            let tr: number = r
+            let bl: number = r
+            let br: number = r
+            if (tiles && !isOpen()) {
+              const order = acc.itemOrder()
+              const idx = order.indexOf(local.value)
+              const vals = acc.value()
+              if (idx !== -1) {
+                const prevTouching = idx > 0 && !vals.includes(order[idx - 1]!)
+                const nextTouching = idx < order.length - 1 && !vals.includes(order[idx + 1]!)
+                const topR = prevTouching ? 0 : r
+                const bottomR = nextTouching ? 0 : r
+                tl = topR
+                tr = topR
+                bl = bottomR
+                br = bottomR
+              }
+            }
             return {
               display: "flex",
               flexDirection: "column",
-              borderRadius: tiles ? GLASS_RADII.accordionTile : GLASS_RADII.accordionPill,
+              borderRadius: r,
+              borderTopLeftRadius: tl,
+              borderTopRightRadius: tr,
+              borderBottomLeftRadius: bl,
+              borderBottomRightRadius: br,
               marginTop: tiles && isOpen() ? 10 : 0,
               marginBottom: tiles && isOpen() ? 10 : 0,
               opacity: disabled() ? 0.52 : 1,
@@ -1617,9 +2117,16 @@ export function GlassAccordionContent(props: HostProps & { keepMounted?: boolean
               get animate() { return { opacity: item.isOpen() ? 1 : 0, top: item.isOpen() ? 0 : 10 } },
               get transition() {
                 return {
-                  duration: theme.reducedMotion ? 0 : 0.24,
+                  duration: theme.reducedMotion
+                    ? 0
+                    : glassDurationMs(240, 150, acc.tempo()) / 1000,
                   delay: theme.reducedMotion ? 0 : 0.04,
-                  ease: [0.22, 1.14, 0.36, 1] as [number, number, number, number],
+                  ease: (acc.bounce() ? [0.22, 1.14, 0.36, 1] : [0.22, 1, 0.36, 1]) as [
+                    number,
+                    number,
+                    number,
+                    number,
+                  ],
                 }
               },
               style: {
@@ -1703,4 +2210,310 @@ export function GlassAccordionClose(props: HostProps & { children?: JSX.Element 
       get children() { return local.children ?? "✕" },
     }) as GlassButtonProps
   )
+}
+
+// ── GlassDateReel ────────────────────────────────────────────────────
+
+export { DATE_REEL }
+export type { GlassDateReelMode }
+
+export interface GlassDateReelProps {
+  mode?: GlassDateReelMode
+  value?: string
+  defaultValue?: string
+  onValueChange?: (value: string) => void
+  min?: string
+  max?: string
+  hourCycle?: 12 | 24
+  locale?: string
+  minuteStep?: number
+  disabled?: boolean
+  readOnly?: boolean
+  material?: GlassMaterial
+  style?: StyleDesc
+  "aria-label"?: string
+}
+
+const SOLID_COLUMN_MIN_WIDTH: Record<DateReelColumnType, number> = {
+  month: 62,
+  day: 44,
+  year: 68,
+  hour: 44,
+  minute: 44,
+  second: 44,
+  dayPeriod: 54,
+}
+
+const SOLID_COLUMN_ARIA_LABEL: Record<DateReelColumnType, string> = {
+  month: "Month",
+  day: "Day",
+  year: "Year",
+  hour: "Hour",
+  minute: "Minute",
+  second: "Second",
+  dayPeriod: "AM/PM",
+}
+
+export function GlassDateReel(props: GlassDateReelProps): JSX.Element {
+  const theme = useGlassTheme()
+  const mode = () => props.mode ?? "datetime"
+  const minuteStep = () => props.minuteStep ?? 1
+  const locale = () => props.locale ?? "en-US"
+  const material = () => props.material ?? "tinted"
+  const isControlled = () => props.value !== undefined
+  const [internalValue, setInternalValue] = createSignal<string>(
+    props.defaultValue ??
+      composeDateReelValue(parseDateReelValue(undefined, mode(), minuteStep()), mode())
+  )
+  const resolvedValue = () => (isControlled() ? props.value! : internalValue())
+
+  const thisYear = new Date().getFullYear()
+  const years = createMemo<[number, number]>(() => {
+    const minY = props.min ? Number(props.min.slice(0, 4)) || thisYear - 25 : thisYear - 25
+    const maxY = props.max ? Number(props.max.slice(0, 4)) || thisYear + 15 : thisYear + 15
+    return [minY, Math.max(minY, maxY)]
+  })
+
+  const [snapshots, setSnapshots] = createSignal<DateReelColumnSnapshot[]>([])
+  const [focusedCol, setFocusedCol] = createSignal<DateReelColumnType | null>(null)
+  const colCenterY: Record<string, number> = {}
+  let draggingCol: DateReelColumnType | null = null
+
+  const controller = createDateReelController({
+    mode: mode(),
+    value: resolvedValue(),
+    locale: locale(),
+    minuteStep: minuteStep(),
+    years: years(),
+    hourCycle: props.hourCycle,
+    reducedMotion: theme.reducedMotion,
+    onCommit(nextIso) {
+      if (!isControlled()) setInternalValue(nextIso)
+      props.onValueChange?.(nextIso)
+    },
+    onFrame(nextSnaps) {
+      setSnapshots(nextSnaps)
+    },
+  })
+  setSnapshots(controller.getSnapshots())
+  onCleanup(() => controller.dispose())
+
+  createEffect(() => {
+    controller.sync({
+      mode: mode(),
+      value: resolvedValue(),
+      locale: locale(),
+      minuteStep: minuteStep(),
+      years: years(),
+      hourCycle: props.hourCycle,
+      reducedMotion: theme.reducedMotion,
+    })
+  })
+
+  const height = Math.round(2 * DATE_REEL.radius * DATE_REEL.row)
+  const bandTop = Math.round(height * 0.5 - DATE_REEL.row * 0.5)
+
+  return createComponent(GlassLayer, {
+    defaults: GLASS_OPTICS_PRESETS.card,
+    get variant() { return material() },
+    get material() { return material() },
+    bendMode: "radial",
+    get tintAlpha() { return material() === "tinted" ? theme.surface.tintedAlpha : 0.06 },
+    role: "group",
+    get "aria-label"() { return props["aria-label"] ?? "Date and time" },
+    get style(): StyleDesc {
+      return {
+        position: "relative",
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "flex-start",
+        paddingLeft: 10,
+        paddingRight: 10,
+        paddingTop: 4,
+        paddingBottom: 4,
+        borderRadius: 22,
+        opacity: props.disabled ? 0.5 : 1,
+        ...props.style,
+      }
+    },
+    get children() {
+      return [
+        jsx("div", {
+          "aria-hidden": true,
+          get style(): StyleDesc {
+            return {
+              position: "absolute",
+              left: 8,
+              right: 8,
+              top: bandTop + 4,
+              height: DATE_REEL.row,
+              borderRadius: 12,
+              backgroundColor:
+                theme.appearance === "dark" ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.06)",
+              pointerEvents: "none",
+            }
+          },
+        }),
+        renderFor({
+          get each() { return snapshots().map((c) => c.type) },
+          children(type) {
+            const col = () => snapshots().find((c) => c.type === type)
+            const drumColor = () =>
+              theme.appearance === "dark" ? "rgba(226, 232, 240, 0.62)" : "rgba(51, 65, 85, 0.72)"
+            return jsx("div", {
+              role: "spinbutton",
+              get tabIndex() { return props.disabled ? -1 : 0 },
+              get "aria-label"() { return SOLID_COLUMN_ARIA_LABEL[type] },
+              get "aria-valuenow"() { return col()?.spec.value },
+              get "aria-valuetext"() {
+                const c = col()
+                return c ? c.spec.label(c.spec.value) : ""
+              },
+              get "aria-disabled"() { return props.disabled || undefined },
+              onLayout(event: EventPayload) {
+                if (typeof event.y === "number" && typeof event.height === "number") {
+                  colCenterY[type] = event.y + event.height * 0.5
+                }
+              },
+              onMouseDown(event: EventPayload) {
+                if (props.disabled || props.readOnly || event.button !== 0 || typeof event.y !== "number") return
+                draggingCol = type
+                controller.startDrag(type, event.y)
+              },
+              onMouseMove(event: EventPayload) {
+                if (draggingCol !== type || typeof event.y !== "number") return
+                controller.moveDrag(type, event.y)
+              },
+              onMouseUp(event: EventPayload) {
+                if (draggingCol !== type) return
+                draggingCol = null
+                controller.endDrag(type, typeof event.y === "number" ? event.y : 0, colCenterY[type])
+              },
+              onMouseLeave(event: EventPayload) {
+                if (draggingCol !== type) return
+                draggingCol = null
+                controller.endDrag(type, typeof event.y === "number" ? event.y : 0, colCenterY[type])
+              },
+              onScroll(event: EventPayload) {
+                if (props.disabled || props.readOnly || typeof event.deltaY !== "number" || event.deltaY === 0) {
+                  return
+                }
+                controller.wheel(type, event.deltaY)
+                ;(event as { preventDefault?: () => void }).preventDefault?.()
+              },
+              onFocus() { setFocusedCol(type) },
+              onBlur() { setFocusedCol((p) => (p === type ? null : p)) },
+              onKeyDown(event: KeyEvent) {
+                if (props.disabled || props.readOnly) return
+                let handled = true
+                if (event.key === "up" || event.key === "arrowUp" || event.key === "ArrowUp") {
+                  controller.stepBy(type, 1)
+                } else if (event.key === "down" || event.key === "arrowDown" || event.key === "ArrowDown") {
+                  controller.stepBy(type, -1)
+                } else if (event.key === "pageUp" || event.key === "PageUp") {
+                  controller.stepBy(type, type === "year" ? 5 : 3)
+                } else if (event.key === "pageDown" || event.key === "PageDown") {
+                  controller.stepBy(type, type === "year" ? -5 : -3)
+                } else if (event.key === "home" || event.key === "Home") {
+                  controller.setEdge(type, "first")
+                } else if (event.key === "end" || event.key === "End") {
+                  controller.setEdge(type, "last")
+                } else {
+                  handled = false
+                }
+                if (handled) event.preventDefault()
+              },
+              get style(): StyleDesc {
+                const c = col()
+                const focused = focusedCol() === type
+                return {
+                  position: "relative",
+                  height,
+                  minWidth: SOLID_COLUMN_MIN_WIDTH[type] ?? 48,
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  overflow: "hidden",
+                  cursor: props.disabled ? "default" : c?.dragging ? "grabbing" : "grab",
+                  userSelect: "none",
+                  borderRadius: 12,
+                  borderWidth: focused ? 1 : 0,
+                  borderColor: focused ? "#3291FF" : "transparent",
+                }
+              },
+              get children() {
+                const c = col()
+                if (!c) return [] as unknown as JSX.Element
+                const outerRows = c.rows
+                  .filter((r) => r.visible)
+                  .map((r) =>
+                    jsx("div", {
+                      style: {
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: bandTop + r.offsetY,
+                        height: DATE_REEL.row,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        opacity: r.opacity,
+                        pointerEvents: "none",
+                      },
+                      children: jsx("text", {
+                        style: {
+                          fontSize: Math.max(10.5, 16 * r.scaleX),
+                          fontWeight: "500",
+                          color: drumColor(),
+                        },
+                        children: r.text,
+                      }),
+                    })
+                  )
+                const lensRows = jsx("div", {
+                  "aria-hidden": true,
+                  style: {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: bandTop,
+                    height: DATE_REEL.row,
+                    overflow: "hidden",
+                    pointerEvents: "none",
+                  },
+                  children: c.rows
+                    .filter((r) => r.visible && Math.abs(r.offsetY) < DATE_REEL.row * 1.15)
+                    .map((r) =>
+                      jsx("div", {
+                        style: {
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          top: r.offsetY,
+                          height: DATE_REEL.row,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          opacity: r.lensOpacity,
+                          pointerEvents: "none",
+                        },
+                        children: jsx("text", {
+                          style: {
+                            fontSize: 17,
+                            fontWeight: "700",
+                            color: theme.surface.textColor,
+                          },
+                          children: r.text,
+                        }),
+                      })
+                    ) as unknown as JSX.Element,
+                })
+                return [...outerRows, lensRows] as unknown as JSX.Element
+              },
+            })
+          },
+        }),
+      ] as unknown as JSX.Element
+    },
+  })
 }

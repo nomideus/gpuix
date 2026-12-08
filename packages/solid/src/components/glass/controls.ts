@@ -39,6 +39,8 @@ import { renderSlot } from "../floating.js"
 import { motion } from "../motion.js"
 import {
   GlassLayer,
+  GlassReveal,
+  GlassSwap,
   type GlassLayerProps,
   GlassPopupGroupContext,
   SolidShow,
@@ -47,6 +49,7 @@ import {
   useGlassTheme,
   type Ref,
 } from "./core.js"
+import type { GlassDroplet } from "@gpuix/native/host"
 
 // ── Checkbox ─────────────────────────────────────────────────────────
 
@@ -124,6 +127,7 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
   const surface = () => (local.theme ? GLASS_SURFACES[local.theme] : ctxTheme.surface)
   const [internal, setInternal] = createSignal(local.defaultChecked ?? false)
   const [pressed, setPressed] = createSignal(false)
+  const [pulseCount, setPulseCount] = createSignal(0)
 
   const checked = () => (local.checked !== undefined ? local.checked : internal())
   const indeterminate = () => local.indeterminate ?? false
@@ -134,10 +138,15 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
 
   const commit = (next: boolean) => {
     if (disabled()) return
+    if (next !== checked()) setPulseCount((n) => n + 1)
     if (local.checked === undefined) setInternal(next)
     local.onChange?.(next)
     local.onCheckedChange?.(next)
   }
+
+  createEffect(() => {
+    if (disabled()) setPressed(false)
+  })
 
   const toggle = () => commit(!checked())
 
@@ -192,26 +201,12 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
       },
       get children() {
         const m = metrics()
-        const cap = createComponent(GlassLayer, {
-          defaults: GLASS_OPTICS_PRESETS.checkbox,
-          variant: "lens",
-          bendMode: "bezel",
-          get material() { return showMark() ? "tinted" : "clear" },
-          get tintColor() { return showMark() ? color() : surface().clearTintColor },
-          get tintAlpha() { return showMark() ? 0.86 : 0.14 },
-          get surfaceColor() { return showMark() ? color() : surface().surfaceColor },
-          get borderColor() { return showMark() ? color() : surface().borderColor },
-          get pressScale() {
-            return Math.max(0.05, Math.min(0.28, ((local.swell ?? 1.18) - 1) * 0.7))
-          },
-          get pressed() { return pressed() },
-          interactive: false,
-          get disabled() { return disabled() },
-          get optics() { return local.optics },
+        const cap = jsx("div", {
           get style(): StyleDesc {
             const mm = metrics()
             const r = local.shape === "circle" ? GLASS_RADII.pill : mm.radius
             return {
+              position: "relative",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -222,22 +217,102 @@ export function Checkbox(props: GlassCheckboxProps): JSX.Element {
             }
           },
           get children() {
-            return createComponent(SolidShow, {
-              get when() { return showMark() },
-              get children() {
-                return jsx("text", {
-                  get style(): StyleDesc {
-                    return {
-                      color: "#ffffff",
-                      fontSize: metrics().checkSize,
-                      fontWeight: "700",
-                      lineHeight: 1,
-                    }
-                  },
-                  get children() { return indeterminate() ? "—" : "✓" },
-                })
-              },
-            })
+            const r = () => (local.shape === "circle" ? GLASS_RADII.pill : metrics().radius)
+            const fillDur = () => (ctxTheme.reducedMotion ? 0 : 0.18)
+            return [
+              jsx("div", {
+                get style(): StyleDesc {
+                  return {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    borderRadius: r(),
+                    backgroundColor: surface().surfaceColor,
+                    borderWidth: 1,
+                    borderColor: surface().borderColor,
+                    pointerEvents: "none",
+                  }
+                },
+              }),
+              createComponent(motion.div, {
+                initial: false,
+                get animate() { return { opacity: showMark() ? 1 : 0 } },
+                get transition() { return { duration: fillDur(), ease: [0.22, 1, 0.36, 1] as [number, number, number, number] } },
+                get style(): StyleDesc {
+                  return {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    borderRadius: r(),
+                    backgroundColor: color(),
+                    pointerEvents: "none",
+                  }
+                },
+              }),
+              createComponent(motion.div, {
+                initial: false,
+                get animate() {
+                  return {
+                    opacity: showMark() ? 1 : 0,
+                    top: showMark() ? 0 : 2,
+                  }
+                },
+                get transition() { return { duration: fillDur(), ease: [0.22, 1, 0.36, 1] as [number, number, number, number] } },
+                style: {
+                  position: "relative",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  pointerEvents: "none",
+                },
+                get children() {
+                  return jsx("text", {
+                    get style(): StyleDesc {
+                      return {
+                        color: "#ffffff",
+                        fontSize: metrics().checkSize,
+                        fontWeight: "700",
+                        lineHeight: 1,
+                      }
+                    },
+                    get children() { return indeterminate() ? "—" : "✓" },
+                  })
+                },
+              }),
+              createComponent(GlassLayer, {
+                defaults: GLASS_OPTICS_PRESETS.checkbox,
+                variant: "lens",
+                bendMode: "bezel",
+                material: "clear",
+                get tintColor() { return surface().clearTintColor },
+                get tintAlpha() { return showMark() ? 0.06 : 0.14 },
+                get borderColor() { return showMark() ? color() : surface().borderColor },
+                get pressScale() {
+                  return Math.max(0.08, Math.min(0.3, (local.swell ?? 1.18) - 1))
+                },
+                get pulse() { return pulseCount() },
+                get pressed() { return pressed() },
+                cursorLight: true,
+                interactive: false,
+                get disabled() { return disabled() },
+                get optics() { return local.optics },
+                get style(): StyleDesc {
+                  return {
+                    position: "absolute",
+                    left: -1,
+                    right: -1,
+                    top: -1,
+                    bottom: -1,
+                    borderRadius: r() + 1,
+                    pointerEvents: "none",
+                  }
+                },
+              }),
+            ] as unknown as JSX.Element
           },
         })
 
@@ -303,6 +378,7 @@ interface GlassButtonGroupContextValue {
   setActiveId: (id: number) => void
   registerItem: (record: GroupItemRecord) => () => void
   registerPopupCohesion: (group: string, opening: "stretch" | "morph" | "grow") => () => void
+  registerNestedGroup: () => () => void
   moveFocus: (currentId: number, directionKey: string | undefined) => boolean
 }
 
@@ -351,6 +427,7 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
   ])
   const renderer = useGpuixRequired()
   const theme = useGlassTheme()
+  const parentGroup = useContext(GlassButtonGroupContext)
   const popup = useContext(GlassPopupGroupContext)
   const resolvedTempo = useGlassTempo(() => local.tempo)
   const orientation = () => local.orientation ?? "horizontal"
@@ -359,7 +436,12 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
   const items: GroupItemRecord[] = []
   const [activeId, setActiveId] = createSignal<number | null>(null)
   const [popupCohesions, setPopupCohesions] = createSignal<GroupPopupCohesion[]>([])
+  const [nestedCount, setNestedCount] = createSignal(0)
   let nextCohesionId = 0
+
+  if (parentGroup) {
+    onCleanup(parentGroup.registerNestedGroup())
+  }
 
   const ctx: GlassButtonGroupContextValue = {
     orientation,
@@ -374,6 +456,10 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
       return () => {
         setPopupCohesions((prev) => prev.filter((item) => item.id !== id))
       }
+    },
+    registerNestedGroup() {
+      setNestedCount((n) => n + 1)
+      return () => setNestedCount((n) => Math.max(0, n - 1))
     },
     registerItem(record) {
       items.push(record)
@@ -410,58 +496,91 @@ export function GlassButtonGroup(props: GlassButtonGroupProps): JSX.Element {
   return createComponent(GlassButtonGroupContext.Provider, {
     value: ctx,
     get children() {
-      return createComponent(
-        GlassLayer,
-        mergeProps(
-          { defaults: GLASS_OPTICS_PRESETS.group },
-          rest,
-          {
-            get variant() { return (local.material ?? "tinted") as "tinted" | "clear" },
-            get material() { return (local.material ?? "tinted") as "tinted" | "clear" },
-            get tintAlpha() {
-              return (local.material ?? "tinted") === "tinted"
-                ? (local.tint ?? theme.surface.tintedAlpha)
-                : (local.tint ?? 0.04)
-            },
-            get optics() { return local.optics },
-            get cohesionGroup() {
-              const childPopup = popupCohesions()[popupCohesions().length - 1]
-              return local.cohesionGroup ?? popup?.cohesionGroup ?? childPopup?.group
-            },
-            get cohesion() {
-              if (local.cohesion !== undefined) return local.cohesion
-              const childPopup = popupCohesions()[popupCohesions().length - 1]
-              const activePopup = popup ?? childPopup
-              if (!activePopup) return undefined
-              return activePopup.opening === "morph" ? 0 : 50
-            },
-            animateBounds: true,
-            get disabled() { return disabled() },
+      return createComponent(SolidShow, {
+        get when() { return nestedCount() === 0 },
+        get fallback() {
+          return jsx("div", {
             get role() { return local.role ?? "group" },
             get "aria-disabled"() { return disabled() || undefined },
             get style(): StyleDesc {
-              const m = GROUP_METRICS[size()]
               const vert = orientation() === "vertical"
               return {
                 display: "flex",
                 flexDirection: vert ? "column" : "row",
                 alignItems: vert ? "stretch" : "center",
-                height: vert ? undefined : m.height,
-                paddingLeft: 4,
-                paddingRight: 4,
-                paddingTop: vert ? 4 : 0,
-                paddingBottom: vert ? 4 : 0,
-                borderRadius: vert ? 20 : GLASS_RADII.pill,
-                gap: 2,
+                gap: 8,
                 opacity: disabled() ? 0.55 : 1,
                 color: theme.surface.textColor,
                 ...local.style,
               }
             },
             get children() { return local.children },
-          }
-        ) as GlassLayerProps
-      )
+          })
+        },
+        get children() {
+          const verticalShadow = () =>
+            orientation() === "vertical"
+              ? {
+                  shadowOffset: (GLASS_OPTICS_PRESETS.group.shadowOffset ?? 16) * 0.35,
+                  shadowSoftness: (GLASS_OPTICS_PRESETS.group.shadowSoftness ?? 28) * 0.35,
+                }
+              : undefined
+          return createComponent(
+            GlassLayer,
+            mergeProps(
+              { get defaults() { return { ...GLASS_OPTICS_PRESETS.group, ...verticalShadow() } } },
+              rest,
+              {
+                get variant() { return (local.material ?? "tinted") as "tinted" | "clear" },
+                get material() { return (local.material ?? "tinted") as "tinted" | "clear" },
+                get tintAlpha() {
+                  return (local.material ?? "tinted") === "tinted"
+                    ? (local.tint ?? theme.surface.tintedAlpha)
+                    : (local.tint ?? 0.04)
+                },
+                get optics() { return local.optics },
+                get cohesionGroup() {
+                  const childPopup = popupCohesions()[popupCohesions().length - 1]
+                  return local.cohesionGroup ?? popup?.cohesionGroup ?? childPopup?.group
+                },
+                get cohesion() {
+                  if (local.cohesion !== undefined) return local.cohesion
+                  const childPopup = popupCohesions()[popupCohesions().length - 1]
+                  const activePopup = popup ?? childPopup
+                  if (!activePopup) return undefined
+                  return activePopup.opening === "morph" ? 0 : 50
+                },
+                animateBounds: true,
+                get interactive() { return !disabled() },
+                get disabled() { return disabled() },
+                get role() { return local.role ?? "group" },
+                get "aria-disabled"() { return disabled() || undefined },
+                get style(): StyleDesc {
+                  const m = GROUP_METRICS[size()]
+                  const vert = orientation() === "vertical"
+                  const vertRadius = size() === "sm" ? 16 : size() === "lg" ? 24 : 20
+                  return {
+                    display: "flex",
+                    flexDirection: vert ? "column" : "row",
+                    alignItems: vert ? "stretch" : "center",
+                    height: vert ? undefined : m.height,
+                    paddingLeft: 4,
+                    paddingRight: 4,
+                    paddingTop: vert ? 4 : 0,
+                    paddingBottom: vert ? 4 : 0,
+                    borderRadius: vert ? vertRadius : GLASS_RADII.pill,
+                    gap: 2,
+                    opacity: disabled() ? 0.55 : 1,
+                    color: theme.surface.textColor,
+                    ...local.style,
+                  }
+                },
+                get children() { return local.children },
+              }
+            ) as GlassLayerProps
+          )
+        },
+      })
     },
   })
 }
@@ -488,6 +607,8 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
     "children",
     "style",
     "onClick",
+    "onMouseDown",
+    "onMouseUp",
     "onMouseEnter",
     "onMouseLeave",
     "onFocus",
@@ -504,6 +625,7 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
   const itemId = ++solidGroupItemSeq
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
+  const [pressed, setPressed] = createSignal(false)
   const [el, setEl] = createSignal<HostElement>()
   const isDisabled = () => Boolean(group?.disabled() || local.disabled)
 
@@ -536,23 +658,24 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
     get style(): StyleDesc {
       const m = metrics()
       const vert = orientation() === "vertical"
-      const highlight =
-        local.active || hovered() || focused()
-          ? theme.appearance === "dark"
-            ? "rgba(255, 255, 255, 0.14)"
-            : "rgba(15, 23, 42, 0.08)"
-          : "transparent"
+      const showRev = Boolean(local.reveal && (hovered() || focused()))
+      const pad =
+        local.reveal !== undefined && local.children === undefined && !showRev
+          ? Math.max(6, Math.round((m.height - 8 - m.fontSize) * 0.5))
+          : m.px
+      const r = vert ? Math.max(10, (m.height - 10) * 0.5) : GLASS_RADII.pill
       return {
+        position: "relative",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: vert ? "flex-start" : "center",
         gap: m.gap,
         height: m.height - 8,
-        paddingLeft: m.px,
-        paddingRight: m.px,
-        borderRadius: vert ? 14 : GLASS_RADII.pill,
-        backgroundColor: highlight,
+        paddingLeft: pad,
+        paddingRight: pad,
+        borderRadius: r,
+        backgroundColor: "transparent",
         color: theme.surface.textColor,
         fontSize: m.fontSize,
         fontWeight: "600",
@@ -562,12 +685,21 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
         ...local.style,
       }
     },
+    onMouseDown(e: EventPayload) {
+      if (!isDisabled() && e.button === 0) setPressed(true)
+      local.onMouseDown?.(e)
+    },
+    onMouseUp(e: EventPayload) {
+      setPressed(false)
+      local.onMouseUp?.(e)
+    },
     onMouseEnter(e: EventPayload) {
       setHovered(true)
       local.onMouseEnter?.(e)
     },
     onMouseLeave(e: EventPayload) {
       setHovered(false)
+      setPressed(false)
       local.onMouseLeave?.(e)
     },
     onFocus(e: EventPayload) {
@@ -613,23 +745,68 @@ export function GlassButtonGroupItem(props: GlassButtonGroupItemProps): JSX.Elem
     asChild: local.asChild,
     get children() {
       if (local.asChild) return local.children
-      const parts: JSX.Element[] = []
-      const labelStyle = () => ({
-        color: theme.surface.textColor,
-        fontSize: metrics().fontSize,
-        fontWeight: "600" as const,
-      })
-      if (local.icon !== undefined) parts.push(textOr(local.icon, labelStyle))
-      if (local.children !== undefined) parts.push(textOr(local.children, labelStyle))
-      if (local.reveal && (hovered() || focused())) {
+      const vert = orientation() === "vertical"
+      const r = () => (vert ? Math.max(10, (metrics().height - 10) * 0.5) : GLASS_RADII.pill)
+      const highlighted = () => Boolean(local.active || hovered() || focused() || pressed())
+      const highlightBg = () =>
+        pressed()
+          ? theme.appearance === "dark"
+            ? "rgba(255, 255, 255, 0.22)"
+            : "rgba(15, 23, 42, 0.14)"
+          : theme.appearance === "dark"
+            ? "rgba(255, 255, 255, 0.14)"
+            : "rgba(15, 23, 42, 0.08)"
+      const parts: JSX.Element[] = [
+        createComponent(motion.div, {
+          initial: false,
+          get animate() { return { opacity: highlighted() ? 1 : 0 } },
+          get transition() {
+            return {
+              duration: theme.reducedMotion ? 0 : 0.16,
+              ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+            }
+          },
+          get style(): StyleDesc {
+            return {
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              borderRadius: r(),
+              backgroundColor: highlightBg(),
+              pointerEvents: "none",
+            }
+          },
+        }),
+      ]
+      const wrapSwap = (node: JSX.Element) =>
+        typeof node === "string" || typeof node === "number"
+          ? createComponent(GlassSwap, {
+              enabled: !local.reveal,
+              get tempo() { return group?.tempo() },
+              get textStyle() {
+                return {
+                  color: theme.surface.textColor,
+                  fontSize: metrics().fontSize,
+                  fontWeight: "600" as const,
+                }
+              },
+              children: node,
+            })
+          : node
+      if (local.icon !== undefined) parts.push(wrapSwap(local.icon))
+      if (local.children !== undefined) parts.push(wrapSwap(local.children))
+      if (local.reveal !== undefined) {
         parts.push(
-          createComponent(motion.div, {
-            get initial() { return theme.reducedMotion ? false : { opacity: 0 } },
-            animate: { opacity: 1 },
-            get transition() { return { duration: theme.reducedMotion ? 0 : 0.22, ease: [0.22, 1.16, 0.36, 1] as [number, number, number, number] } },
-            get children() {
-              return jsx("text", { get style() { return labelStyle() }, get children() { return local.reveal } })
-            },
+          createComponent(GlassReveal, {
+            get open() { return hovered() || focused() },
+            get word() { return local.reveal! },
+            keep: true,
+            get gap() { return metrics().gap },
+            get fontSize() { return metrics().fontSize },
+            get color() { return theme.surface.textColor },
+            get tempo() { return group?.tempo() },
           })
         )
       }
@@ -756,9 +933,10 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
     "ref",
   ])
   const theme = useGlassTheme()
-  const cohesionGroup = `input-${createUniqueId()}`
   const [internal, setInternal] = createSignal(local.defaultValue ?? "")
-  const [shakeDir, setShakeDir] = createSignal(0)
+  const [shakeStep, setShakeStep] = createSignal(0)
+  const [inputWidth, setInputWidth] = createSignal(288)
+  let wasInvalid = false
   const value = () => (local.value !== undefined ? local.value : internal())
   const disabled = () => local.disabled ?? false
   const readOnly = () => local.readOnly ?? false
@@ -766,16 +944,11 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
   const material = () => local.material ?? "clear"
 
   createEffect(() => {
-    if (!local.invalid || local.shake === false || theme.reducedMotion) return
-    setShakeDir(1)
-    const t1 = setTimeout(() => setShakeDir(-1), 65)
-    const t2 = setTimeout(() => setShakeDir(1), 130)
-    const t3 = setTimeout(() => setShakeDir(0), 195)
-    onCleanup(() => {
-      clearTimeout(t1)
-      clearTimeout(t2)
-      clearTimeout(t3)
-    })
+    const inv = Boolean(local.invalid)
+    if (inv && !wasInvalid && local.shake !== false && !theme.reducedMotion) {
+      setShakeStep(1)
+    }
+    wasInvalid = inv
   })
 
   const showClear = () =>
@@ -801,6 +974,9 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
     get style(): StyleDesc {
       return {
         flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 0,
+        minWidth: 0,
         height: metrics().height - 8,
         backgroundColor: "transparent",
         color: theme.surface.textColor,
@@ -826,6 +1002,12 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
         }))
       : null
 
+  const clearDroplets = (): GlassDroplet[] | undefined => {
+    if (!showClear()) return undefined
+    const r = metrics().clearSize * 0.5
+    return [{ x: inputWidth() * 0.5 + 6 + r, y: 0, radius: r, softness: 20 }]
+  }
+
   const inputLayer = createComponent(
     GlassLayer,
     mergeProps({ defaults: GLASS_OPTICS_PRESETS.input }, rest, {
@@ -834,9 +1016,14 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
       get tintAlpha() { return local.tint ?? local.tintAlpha },
       get blur() { return local.blur },
       get optics() { return local.optics },
-      cohesion: 10,
-      cohesionGroup,
+      get droplets() { return clearDroplets() },
+      get animateBounds() { return !theme.reducedMotion },
       get disabled() { return disabled() },
+      onLayout(event: EventPayload) {
+        if (typeof event.width === "number" && event.width > 0) {
+          setInputWidth((prev) => (Math.abs(prev - event.width!) < 0.5 ? prev : event.width!))
+        }
+      },
       get style(): StyleDesc {
         const mm = metrics()
         return {
@@ -844,6 +1031,9 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
           flexDirection: "row",
           alignItems: "center",
           flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 0,
+          minWidth: 0,
           gap: 8,
           height: mm.height,
           paddingLeft: mm.px,
@@ -868,60 +1058,86 @@ export function GlassInput(props: GlassInputProps): JSX.Element {
     },
   })
 
+  const clearSpacer = createComponent(motion.div, {
+    initial: false,
+    get animate() { return { width: showClear() ? metrics().clearSize + 6 : 0 } },
+    get transition() {
+      return {
+        duration: theme.reducedMotion ? 0 : 0.24,
+        ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+      }
+    },
+    style: { height: 1, flexShrink: 0, pointerEvents: "none" },
+  })
+
   const clearSlot = createComponent(SolidShow, {
     get when() { return showClear() },
     get children() {
       return createComponent(
-        GlassLayer,
-        mergeProps(
-          { defaults: GLASS_OPTICS_PRESETS.button },
-          clearBehavior,
-          {
-            get variant() { return material() },
-            get material() { return material() },
-            cohesion: 10,
-            cohesionGroup,
-            interactive: true,
-            get "aria-label"() { return local.clearLabel ?? "Clear" },
-            get style(): StyleDesc {
-              const sz = metrics().clearSize
-              return {
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: sz,
-                height: sz,
-                borderRadius: GLASS_RADII.pill,
-                cursor: "pointer",
-              }
-            },
-            get children() {
-              return jsx("text", {
-                get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
-                children: "✕",
-              })
-            },
-          }
-        ) as GlassLayerProps
+        motion.div,
+        mergeProps(clearBehavior as Partial<Parameters<typeof motion.div>[0]>, {
+          get initial() { return theme.reducedMotion ? false : { opacity: 0, left: -10 } },
+          animate: { opacity: 1, left: 0 },
+          get transition() {
+            return {
+              duration: theme.reducedMotion ? 0 : 0.22,
+              ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+            }
+          },
+          get "aria-label"() { return local.clearLabel ?? "Clear" },
+          get style(): StyleDesc {
+            const sz = metrics().clearSize
+            return {
+              position: "relative",
+              marginLeft: -sz,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: sz,
+              height: sz,
+              borderRadius: GLASS_RADII.pill,
+              backgroundColor: "transparent",
+              cursor: "pointer",
+              flexShrink: 0,
+            }
+          },
+          get children(): JSX.Element {
+            return jsx("text", {
+              get style() { return { color: theme.surface.mutedTextColor, fontSize: 12, fontWeight: "700" } },
+              children: "✕",
+            })
+          },
+        })
       )
     },
   })
 
   return createComponent(motion.div, {
-    get animate() { return { left: shakeDir() * 6 } },
-    transition: { duration: 0.06, ease: "easeInOut" },
+    initial: false,
+    get animate() {
+      const s = shakeStep()
+      return { left: s === 1 ? -7 : s === 2 ? 5 : 0 }
+    },
+    get transition() {
+      return {
+        duration: theme.reducedMotion ? 0 : 0.08,
+        ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+      }
+    },
+    onMotionComplete() {
+      setShakeStep((s) => (s === 1 ? 2 : s === 2 ? 0 : 0))
+    },
     get style(): StyleDesc {
       return {
         position: "relative",
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
         width: 288,
         ...local.style,
       }
     },
-    children: [inputLayer, clearSlot] as unknown as JSX.Element,
+    children: [inputLayer, clearSpacer, clearSlot] as unknown as JSX.Element,
   })
 }
 
@@ -941,10 +1157,18 @@ export function GlassInputError(props: GlassInputErrorProps): JSX.Element {
     "role",
     "children",
   ])
+  const theme = useGlassTheme()
   const [visible, setVisible] = createSignal(Boolean(local.match))
+  const [mounted, setMounted] = createSignal(Boolean(local.match))
+  const exitMs = () => {
+    if (theme.reducedMotion) return 0
+    const hideAfter = local.hideAfter ?? 2000
+    return hideAfter > 0 ? Math.min(140, Math.floor(hideAfter * 0.3)) : 140
+  }
   createEffect(() => {
     const next = Boolean(local.match)
     setVisible(next)
+    if (next) setMounted(true)
     untrack(() => local.onShownChange?.(next))
     const hideAfter = local.hideAfter ?? 2000
     if (!next || hideAfter <= 0) return
@@ -954,36 +1178,69 @@ export function GlassInputError(props: GlassInputErrorProps): JSX.Element {
     }, hideAfter)
     onCleanup(() => clearTimeout(t))
   })
+  createEffect(() => {
+    if (visible()) {
+      setMounted(true)
+      return
+    }
+    const ms = exitMs()
+    if (ms <= 0) {
+      setMounted(false)
+      return
+    }
+    const t = setTimeout(() => setMounted(false), ms)
+    onCleanup(() => clearTimeout(t))
+  })
 
   return createComponent(SolidShow, {
-    get when() { return visible() },
+    get when() { return mounted() },
     get children() {
-      return createComponent(
-        GlassLayer,
-        mergeProps({ defaults: GLASS_OPTICS_PRESETS.tinted }, rest, {
-          variant: "tinted" as const,
-          material: "tinted" as const,
-          tintColor: "#ef4444",
-          surfaceColor: "#dc2626",
-          tintAlpha: 0.78,
-          get role() { return local.role ?? "alert" },
-          get style(): StyleDesc {
-            return {
-              display: "flex",
-              alignItems: "center",
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingTop: 6,
-              paddingBottom: 6,
-              borderRadius: GLASS_RADII.pill,
-              ...local.style,
-            }
-          },
-          get children() {
-            return textOr(local.children, () => ({ color: "#ffffff", fontSize: 12, fontWeight: "600" }))
-          },
-        }) as GlassLayerProps
-      )
+      const leaving = () => !visible()
+      return createComponent(motion.div, {
+        get initial() { return theme.reducedMotion ? false : { opacity: 0, top: 8 } },
+        get animate() { return leaving() ? { opacity: 0, top: -6 } : { opacity: 1, top: 0 } },
+        get transition() {
+          return {
+            duration: theme.reducedMotion ? 0 : leaving() ? exitMs() / 1000 : 0.2,
+            ease: [0.22, 1, 0.36, 1] as [number, number, number, number],
+          }
+        },
+        get style(): StyleDesc {
+          return {
+            position: "relative",
+            pointerEvents: leaving() ? "none" : undefined,
+          }
+        },
+        get children() {
+          return createComponent(
+            GlassLayer,
+            mergeProps({ defaults: GLASS_OPTICS_PRESETS.tinted }, rest, {
+              variant: "tinted" as const,
+              material: "tinted" as const,
+              tintColor: "#ef4444",
+              surfaceColor: "#dc2626",
+              tintAlpha: 0.78,
+              get role() { return leaving() ? undefined : (local.role ?? "alert") },
+              get "aria-hidden"() { return leaving() || undefined },
+              get style(): StyleDesc {
+                return {
+                  display: "flex",
+                  alignItems: "center",
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderRadius: GLASS_RADII.pill,
+                  ...local.style,
+                }
+              },
+              get children() {
+                return textOr(local.children, () => ({ color: "#ffffff", fontSize: 12, fontWeight: "600" }))
+              },
+            }) as GlassLayerProps
+          )
+        },
+      })
     },
   })
 }
@@ -1017,6 +1274,7 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
   ])
   const theme = useGlassTheme()
   const [tick, setTick] = createSignal(0)
+  const [hovered, setHovered] = createSignal(false)
   const isText = () =>
     typeof local.children === "string" || typeof local.children === "number"
   const shouldAnimate = () =>
@@ -1029,8 +1287,10 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
       setTick(0)
       return
     }
-    const ms = Math.max(40, Math.round(1000 / Math.max(0.1, (local.speed ?? 0) * 8)))
-    const timer = setInterval(() => setTick((t) => (t + 1) % 32), ms)
+    const base = local.speed ?? 0
+    const rate = hovered() ? base * 1.5 : base
+    const ms = Math.max(40, Math.round(1000 / Math.max(0.1, rate * 8)))
+    const timer = setInterval(() => setTick((t) => (t + 1) % 64), ms)
     onCleanup(() => clearInterval(timer))
   })
 
@@ -1042,12 +1302,20 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
       get tintColor() { return local.accentColor ?? rest.tintColor },
       get tintAlpha() { return local.tint },
       get optics() { return local.optics },
+      onMouseEnter(e: EventPayload) {
+        rest.onMouseEnter?.(e)
+        setHovered(true)
+      },
+      onMouseLeave(e: EventPayload) {
+        rest.onMouseLeave?.(e)
+        setHovered(false)
+      },
       get style(): StyleDesc {
         return {
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
-          justifyContent: "center",
+          justifyContent: shouldAnimate() ? "flex-start" : "center",
           height: local.size === "sm" ? 24 : 28,
           paddingLeft: 10,
           paddingRight: 10,
@@ -1059,33 +1327,46 @@ export function GlassBadge(props: GlassBadgeProps): JSX.Element {
       get children() {
         const raw = local.children
         if (typeof raw !== "string" && typeof raw !== "number") return raw
+        const label = String(raw)
         const textColor =
           typeof local.style?.color === "string" ? local.style.color : theme.surface.textColor
         const dot = local.dotColor ?? textColor
+        const fontSize = local.size === "sm" ? 11 : 12
+        const loopSpan = Math.max(48, label.length * 7 + 20)
         return jsx("div", {
           get style(): StyleDesc {
             return {
               display: "flex",
               flexDirection: "row",
               alignItems: "center",
-              gap: 6,
-              marginLeft: shouldAnimate() ? -((tick() % 16) * 2) : 0,
+              gap: shouldAnimate() ? 14 : 6,
+              marginLeft: shouldAnimate() ? -((tick() * 2) % loopSpan) : 0,
             }
           },
           get children() {
-            return [
+            const copy = (hidden = false) =>
               jsx("div", {
-                style: { width: 5, height: 5, borderRadius: GLASS_RADII.pill, backgroundColor: dot },
-              }),
-              jsx("text", {
+                "aria-hidden": hidden || undefined,
                 style: {
-                  color: textColor,
-                  fontSize: local.size === "sm" ? 11 : 12,
-                  fontWeight: "700",
+                  display: "flex",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  flexShrink: 0,
                 },
-                children: String(raw),
-              }),
-            ] as unknown as JSX.Element
+                children: [
+                  jsx("div", {
+                    style: { width: 5, height: 5, borderRadius: GLASS_RADII.pill, backgroundColor: dot },
+                  }),
+                  jsx("text", {
+                    style: { color: textColor, fontSize, fontWeight: "700" },
+                    children: label,
+                  }),
+                ] as unknown as JSX.Element,
+              })
+            return shouldAnimate()
+              ? ([copy(false), copy(true)] as unknown as JSX.Element)
+              : (copy(false) as unknown as JSX.Element)
           },
         })
       },

@@ -677,7 +677,7 @@ export interface AnchoredProps extends HostProps {
 }
 
 export type GlassMaterial = "clear" | "tinted"
-export type GlassBendMode = "edge" | "radial" | "bezel"
+export type GlassBendMode = "edge" | "radial" | "bezel" | "gather" | "wave"
 
 export interface GlassOptics {
   frost?: number
@@ -739,11 +739,29 @@ export interface GlassDroplet {
 }
 
 export interface GlassSweepAnim {
+  style?: "orb" | "wave"
   from: "center" | "top" | "bottom" | "left" | "right"
   durationMs: number
   atX?: number
   atY?: number
   bandWidth?: number
+  colors?: string[]
+}
+
+export interface GlassGatherAnim {
+  kind?: "ripple" | "lean"
+  atX?: number
+  atY?: number
+  holdMs?: number
+  durationMs?: number
+  speed?: number
+  decay?: number
+  band?: number
+  crest?: number
+  trough?: number
+  split?: number
+  strength?: number
+  seq?: number
 }
 
 export interface GlassMorphFrom {
@@ -777,6 +795,10 @@ export interface GlassProps extends HostProps, GlassOptics {
   reducedTransparency?: boolean
   /** Local layout target in logical pixels. Enables spring travel and speed-dependent optics. */
   motionPosition?: { x: number; y: number }
+  /** Position/size spring curve for `motionPosition`: `"slide"` (click), `"drag"` (finger scrub), `"snap"` (keyboard/instant). */
+  motionMode?: "slide" | "drag" | "snap"
+  /** Numeric trigger that grows the lens cleanly out of `0 -> 1` when budding under a held unselected press. */
+  bud?: number
   /** Initial anchor geometry in logical pixels to spring-morph into final bounds on mount. */
   morphFrom?: GlassMorphFrom
   /** Animation tempo preset propagated from `GlassProvider` (`default` | `quick`). */
@@ -784,6 +806,14 @@ export interface GlassProps extends HostProps, GlassOptics {
   interactive?: boolean
   pressScale?: number
   pressGlow?: number
+  /** Resting frosted surface amount (0..1) that clears into a magnifying lens while pressed or traveling. */
+  restFrost?: number
+  /** Resting opacity (0..1) that opens smoothly to 1.0 when pressed or traveling. */
+  restOpacity?: number
+  /** Opacity when pressed/traveling (0..1); fades cleanly from 1.0 at rest in exact complement to `restOpacity`. */
+  openOpacity?: number
+  /** Fractional `{ x, y }` swell applied while a `motionPosition` lens is traveling or pressed. */
+  travelScale?: { x?: number; y?: number }
   cursorLight?: boolean
   pull?: number
   cohesion?: number
@@ -794,8 +824,12 @@ export interface GlassProps extends HostProps, GlassOptics {
   animateBounds?: boolean
   /** Incrementing numeric trigger that gives the glass a brief liquid swell impulse. */
   pulse?: number
+  /** Duration in seconds to hold `pulse` swell before relaxing back to rest. */
+  pulseHold?: number
   /** Native 120Hz optical sweep animation config for GlassSweepHost. */
   sweep?: GlassSweepAnim
+  /** Native 120Hz optical gather-inward & ripple distortion config for GlassGatherHost. */
+  gather?: GlassGatherAnim
   droplets?: GlassDroplet[]
   pressed?: boolean
   hovered?: boolean
