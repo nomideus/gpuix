@@ -50,6 +50,7 @@ pub const HOVER_Y: Spring = Spring {
     stiffness: 144.0,
     damping: 8.2,
 };
+#[cfg(test)]
 pub const PRESS: Spring = Spring {
     stiffness: 680.0,
     damping: 36.0,
@@ -197,6 +198,7 @@ pub fn step_spring(state: &mut SpringState, target: f32, spring: Spring, dt: f32
 }
 
 /// Asymptotic rubber-band drag curve with `limit` upper bound.
+#[cfg(test)]
 pub fn rubber_band(offset: f32, limit: f32) -> f32 {
     if limit <= 0.0 || !offset.is_finite() {
         return 0.0;
@@ -234,6 +236,7 @@ pub fn cohesion_softness(gap_px: f32, reach_px: f32, max_softness: f32) -> f32 {
 }
 
 /// Subtle horizontal/vertical swell scales when a glass lens is pressed.
+#[cfg(test)]
 pub fn pressed_lens(press: f32, swell: f32) -> (f32, f32) {
     let p = press.clamp(0.0, 1.5);
     (1.0 + p * swell, 1.0 + p * swell * 0.85)
@@ -2335,7 +2338,7 @@ impl GlassAnimState {
             GlassGatherKind::Lean => {
                 self.gather_initialized = true;
                 self.gather_active = g.strength > 0.002;
-                let moving = step_spring(
+                step_spring(
                     &mut self.gather_lean,
                     g.strength,
                     Spring {
@@ -2343,8 +2346,7 @@ impl GlassAnimState {
                         damping: 25.8,
                     },
                     scaled_dt,
-                );
-                moving
+                )
             }
             GlassGatherKind::Ripple => {
                 if !self.gather_initialized || self.gather_seq != g.seq {
@@ -3845,7 +3847,7 @@ fn opaque_droplet_quads(
     if droplets.is_empty() {
         return Vec::new();
     }
-    let [r, g, b, _] = primitive.surface_color;
+    let [r, g, b, sa] = primitive.surface_color;
     let [border_r, border_g, border_b, border_alpha] = primitive.border_color;
     let [outline_r, outline_g, outline_b, outline_alpha] = primitive.outline_color;
     let alpha = outline_alpha + border_alpha * (1.0 - outline_alpha);
@@ -3867,7 +3869,7 @@ fn opaque_droplet_quads(
         r,
         g,
         b,
-        a: primitive.opacity,
+        a: (sa * primitive.opacity).clamp(0.0, 1.0),
     };
     let scale = scale_factor.max(1e-3);
     let center_x =
@@ -4580,6 +4582,7 @@ mod tests {
             "opaque-dark-no-border",
             "opaque-dark-faded",
             "opaque-light",
+            "opaque-translucent",
         ]
         .iter()
         .enumerate()
@@ -4598,6 +4601,7 @@ mod tests {
             }
             if index == 3 {
                 config.reduced_transparency = true;
+                config.surface_color = [0.1, 0.2, 0.3, 1.0];
             }
             if index == 4 {
                 config.reduced_motion = false;
@@ -4616,6 +4620,14 @@ mod tests {
                 config.border_color = Some([1.0, 1.0, 1.0, 0.45]);
                 config.outline_color = Some([15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.09]);
             }
+            if index == 10 {
+                // Translucent surfaceColor alpha must be preserved under reduced transparency
+                // (e.g. GlassRestingPill's subtle surface tint).
+                config.surface_color = [0.1, 0.2, 0.3, 0.5];
+                config.border_color = None;
+                config.border_width = Some(0.0);
+                config.outline_color = None;
+            }
             anim.step(
                 &config,
                 now + std::time::Duration::from_millis(index as u64 * 16),
@@ -4630,7 +4642,7 @@ mod tests {
                     content_mask: mask,
                     background: gpui::rgb(if index == 9 {
                         0xf7f9fc
-                    } else if index >= 6 {
+                    } else if (6..9).contains(&index) {
                         0x0f172a
                     } else if col % 2 == 0 {
                         0xe9c46a
@@ -4709,7 +4721,7 @@ mod tests {
                     .iter()
                     .zip([26_u8, 51, 77, 255])
                     .all(|(actual, expected)| actual.abs_diff(expected) <= 1),
-                "opaque surface must hide every stripe, even with a transparent surfaceColor"
+                "opaque surface with alpha 1.0 must hide every stripe"
             );
         }
         let edge = (55 * 480 + 100) * 4;
@@ -4729,6 +4741,19 @@ mod tests {
             rendered[9][edge] + 12 < 247,
             "the selected light lens must be visible on a same-colored opaque tab list, got {}",
             rendered[9][edge]
+        );
+        let light_stripe = (80 * 480 + 75) * 4;
+        let dark_stripe = (80 * 480 + 87) * 4;
+        assert!(
+            rendered[10][light_stripe] > 60 && rendered[10][light_stripe] < 210,
+            "translucent surfaceColor must alpha-blend over the backdrop rather than force opacity, got {}",
+            rendered[10][light_stripe]
+        );
+        assert!(
+            rendered[10][light_stripe] > rendered[10][dark_stripe] + 40,
+            "backdrop stripes must remain distinguishable through a translucent surfaceColor (light={}, dark={})",
+            rendered[10][light_stripe],
+            rendered[10][dark_stripe]
         );
     }
 
@@ -5131,6 +5156,56 @@ mod tests {
         assert_eq!(quads[0].border_widths, body.border_widths);
         assert_eq!(quads[0].border_color, body.border_color);
         assert_eq!(quads[1].corner_radii.top_left, gpui::px(6.0));
+    }
+
+    #[test]
+    fn opaque_glass_and_droplets_respect_surface_color_alpha() {
+        let raw = HashMap::from([
+            ("reducedTransparency".to_string(), serde_json::json!(true)),
+            (
+                "surfaceColor".to_string(),
+                serde_json::json!("rgba(10, 132, 255, 0.25)"),
+            ),
+            ("opacity".to_string(), serde_json::json!(0.8)),
+            (
+                "droplets".to_string(),
+                serde_json::json!([
+                    { "x": 85.0, "y": 0.0, "radius": 17.0, "softness": 14.0 }
+                ]),
+            ),
+        ]);
+        let config = GlassConfig::from_raw_props(&raw);
+        let registry: SharedGlassRegistry = Default::default();
+        let bounds = Bounds {
+            origin: gpui::point(gpui::px(20.0), gpui::px(40.0)),
+            size: gpui::size(gpui::px(120.0), gpui::px(40.0)),
+        };
+        let primitive = build_liquid_glass_primitive(
+            1,
+            bounds,
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            2.0,
+            0.8,
+            None,
+            &config,
+            &GlassAnimState::default(),
+            &registry,
+        );
+        let body = opaque_glass_quad(&primitive, 2.0);
+        let quads = opaque_droplet_quads(&primitive, &config.droplets, 2.0);
+        let expected = gpui::fill(
+            body.bounds,
+            gpui::Rgba {
+                r: primitive.surface_color[0],
+                g: primitive.surface_color[1],
+                b: primitive.surface_color[2],
+                a: (primitive.surface_color[3] * 0.8).clamp(0.0, 1.0),
+            },
+        )
+        .background;
+        assert_eq!(quads.len(), 1);
+        assert_eq!(body.background, expected);
+        assert_eq!(quads[0].background, body.background);
     }
 
     #[test]

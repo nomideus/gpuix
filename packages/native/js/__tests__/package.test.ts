@@ -12,6 +12,23 @@ function run(command: string[], cwd = temp) {
   return spawnSync(command[0]!, command.slice(1), { cwd, encoding: "utf8" })
 }
 
+function packedFilename(stdout: string): string {
+  const parsed: unknown = JSON.parse(stdout)
+  const entry = Array.isArray(parsed)
+    ? parsed[0]
+    : parsed && typeof parsed === "object"
+      ? Object.values(parsed as Record<string, unknown>)[0]
+      : undefined
+  const filename =
+    entry && typeof entry === "object" && "filename" in entry
+      ? (entry as { filename?: unknown }).filename
+      : undefined
+  if (typeof filename !== "string" || filename.length === 0) {
+    throw new Error(`Unexpected npm pack --json output: ${stdout}`)
+  }
+  return filename
+}
+
 describe("native ESM package", () => {
   it("loads the generated addon through ESM", () => {
     const result = run([
@@ -45,7 +62,7 @@ describe("native ESM package", () => {
       temp,
     ], packageRoot)
     expect(packed.status, packed.stderr).toBe(0)
-    const [{ filename }] = JSON.parse(packed.stdout) as Array<{ filename: string }>
+    const filename = packedFilename(packed.stdout)
     writeFileSync(join(temp, "package.json"), '{"type":"module","private":true}\n')
     const install = run(["bun", "add", join(temp, filename)])
     expect(install.status, install.stderr).toBe(0)
