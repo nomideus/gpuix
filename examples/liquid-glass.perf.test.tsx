@@ -38,7 +38,7 @@ function report(label: string, samples: number[]) {
   const p50 = percentile(sorted, 50)
   console.log(
     `[liquid-glass.perf] ${label} n=${samples.length} p50=${p50.toFixed(2)}ms ` +
-      `p95=${percentile(sorted, 95).toFixed(2)}ms max=${sorted.at(-1)!.toFixed(2)}ms`
+      `p95=${percentile(sorted, 95).toFixed(2)}ms max=${sorted[sorted.length - 1]!.toFixed(2)}ms`
   )
   return p50
 }

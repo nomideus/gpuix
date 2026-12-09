@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   Checkbox,
   GlassAccordion,
@@ -116,7 +116,7 @@ const DARK_STRIPES = [
   "#6d28d9",
 ]
 
-const SEARCH_LAYERS: GlassSearchLayer[] = [
+const SEARCH_LAYERS: GlassSearchLayer<ReactNode>[] = [
   {
     value: "fabrics",
     label: "Fabrics",
@@ -780,10 +780,12 @@ export function App() {
                           material={material}
                           surfaceStyle={{ width: 320, padding: 12, gap: 4 }}
                         >
-                          <GlassPopupText weight="700" size={13}>
+                          <GlassPopupText style={{ fontWeight: "700", fontSize: 13 }}>
                             Standalone Popup Surface
                           </GlassPopupText>
-                          <GlassPopupText muted size={12}>
+                          <GlassPopupText
+                            style={{ fontSize: 12, color: dark ? "#cbd5e1" : "#475569" }}
+                          >
                             Anchored primitive for Popover & Menu.
                           </GlassPopupText>
                         </GlassPopupSurface>

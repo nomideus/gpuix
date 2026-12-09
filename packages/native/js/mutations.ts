@@ -76,11 +76,16 @@ export function createMutationQueue(
     flushMutations() {
       flushScheduled = false
       if (queue.length === 0) return
-      appliedBatches++
       const batch = queue
       queue = []
-      const destroyed = renderer.applyBatch(JSON.stringify(batch))
-      onDestroyed(destroyed)
+      try {
+        const destroyed = renderer.applyBatch(JSON.stringify(batch))
+        appliedBatches++
+        onDestroyed(destroyed)
+      } catch (err) {
+        queue = queue.length === 0 ? batch : [...batch, ...queue]
+        throw err
+      }
     },
   }
   return mutations

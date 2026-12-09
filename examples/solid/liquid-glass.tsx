@@ -4,7 +4,7 @@
  *   cd examples/solid && bun --hot liquid-glass.tsx
  */
 
-import { createSignal, For } from "solid-js"
+import { createSignal, For, type JSX } from "solid-js"
 import {
   Checkbox,
   GlassAccordion,
@@ -112,7 +112,7 @@ const DARK_STRIPES = [
   "#6d28d9",
 ]
 
-const SEARCH_LAYERS: GlassSearchLayer[] = [
+const SEARCH_LAYERS: GlassSearchLayer<JSX.Element>[] = [
   {
     value: "fabrics",
     label: "Fabrics",
